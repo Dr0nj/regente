@@ -54,7 +54,7 @@ import {
 } from "@/lib/runtime-bridge";
 import { onServerEvent, isServerMode, isResyncEvent, onAuthEvent, setAuthToken, SERVER_URL } from "@/lib/server-client";
 import { fetchMe, loadCachedUser, type AuthUser } from "@/lib/auth-api";
-import { resumeDaily, type DailyMaterialization } from "@/lib/server-scheduler-runtime";
+import { resumeDaily, type DailyBlock, type DailyMaterialization } from "@/lib/server-scheduler-runtime";
 import { getServerVersion } from "@/lib/version-api";
 import { LoginForm } from "./LoginForm";
 import { UserMenu } from "./UserMenu";
@@ -141,6 +141,7 @@ function V2PreviewInner() {
   const [editingDef, setEditingDef] = useState<{ def: JobDefinition; isNew: boolean } | null>(null);
   const [lastDaily, setLastDaily] = useState<string | null>(getLastDailyRun());
   const [dailyPending, setDailyPending] = useState<DailyMaterialization | null>(null);
+  const [dailyBlocked, setDailyBlocked] = useState<DailyBlock | null>(null);
   const [dailyResumeBusy, setDailyResumeBusy] = useState(false);
   const [dailyResumeError, setDailyResumeError] = useState("");
   const [dailyLate, setDailyLate] = useState<boolean>(false); // pontualidade da daily (rodapé)
@@ -411,6 +412,7 @@ function V2PreviewInner() {
       if (st?.lastRunAt) setLastDaily(normalizeDbTime(st.lastRunAt));
       setDailyLate(!!st?.lateStart);
       setDailyPending(st?.pending ?? null);
+      setDailyBlocked(st?.blocked ?? null);
     });
   }, []);
   useEffect(() => { refreshDailyStatus(); }, [refreshDailyStatus]);
@@ -1973,7 +1975,14 @@ function V2PreviewInner() {
         )}
         {/* Empty state overlay — só depois do bootstrap assentar (ready): no F5 as
             instances chegam async e o "Ambiente vazio" piscava antes do board. */}
-        {mode === "monitoring" && !hasInstances && ready && (
+        {mode === "monitoring" && !hasInstances && ready && dailyBlocked && (
+          <EmptyState
+            tone="failed"
+            title={`Daily ${dailyBlocked.orderDate} did not open`}
+            hint={dailyBlockHint(dailyBlocked)}
+          />
+        )}
+        {mode === "monitoring" && !hasInstances && ready && !dailyBlocked && (
           <EmptyState
             title={hasDefs ? "No instance today" : "Empty environment"}
             hint={hasDefs
@@ -2311,6 +2320,11 @@ function V2PreviewInner() {
           <span style={{ opacity: 0.7 }}> instances · </span>
           <span style={{ color: "var(--v2-text-secondary)", fontWeight: 500 }}>{todayOrderDate()}</span>
         </span>
+        {dailyBlocked && (
+          <span role="status" data-testid="daily-blocked" style={{ color: "var(--v2-status-failed)" }} title={dailyBlocked.reason}>
+            Daily {dailyBlocked.orderDate} blocked · {dailyBlocked.stage} · since {fmtBlockSince(dailyBlocked.since)}
+          </span>
+        )}
         {dailyPending && (
           <span role="status" style={{ color: "var(--v2-status-failed)" }} title={dailyResumeError || dailyPending.error || "Orders wait until daily materialization completes"}>
             Daily {dailyPending.orderDate} incomplete · {dailyPending.state} · {dailyPending.inserted}/{dailyPending.expected}
@@ -2352,7 +2366,22 @@ function V2PreviewInner() {
    Subcomponents
    ────────────────────────────────────────────────────────────── */
 
-function EmptyState({ title, hint }: { title: string; hint: string }) {
+// Texto do empty state quando a daily de hoje não abre: diz O QUE falhou, desde
+// quando e o que fazer. Antes a tela dizia "materializa sozinha" e escondia o
+// token do Git expirado por 8 dias (VPS, 2026-12-11).
+function dailyBlockHint(b: DailyBlock): string {
+  const fix = b.stage === "git-sync"
+    ? "The server cannot read the workspace repository. If the reason mentions authentication, renew the token in Settings → GitHub (it applies without a restart)."
+    : "The daily started but could not finish creating the jobs. Check the server log.";
+  return `${fix} Reason: ${b.reason}. Failing since ${fmtBlockSince(b.since)}. The server keeps retrying on its own.`;
+}
+
+function fmtBlockSince(iso: string): string {
+  const d = new Date(iso);
+  return isNaN(d.getTime()) ? iso : d.toLocaleString("en-GB", { hour12: false, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
+
+function EmptyState({ title, hint, tone }: { title: string; hint: string; tone?: "failed" }) {
   return (
     <div
       style={{
@@ -2368,10 +2397,10 @@ function EmptyState({ title, hint }: { title: string; hint: string }) {
         style={{
           padding: "16px 24px",
           background: "var(--v2-bg-surface)",
-          border: "1px solid var(--v2-border-medium)",
+          border: `1px solid ${tone === "failed" ? "var(--v2-status-failed)" : "var(--v2-border-medium)"}`,
           borderRadius: 6,
           textAlign: "center",
-          maxWidth: 360,
+          maxWidth: tone === "failed" ? 420 : 360,
         }}
       >
         <div style={{ fontSize: 13, fontWeight: 600, color: "var(--v2-text-primary)", marginBottom: 6 }}>{title}</div>

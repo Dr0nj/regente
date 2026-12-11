@@ -858,6 +858,11 @@ func (s *server) dailyStatus(w http.ResponseWriter, r *http.Request) {
 		"pending":     pending,
 		"serverNow":   now.Format(time.RFC3339),
 	}
+	// blocked — a daily de hoje está devida mas falha ao abrir (ex.: token do
+	// Git expirado). Sem isto a tela dizia "materializa sozinha" e escondia o motivo.
+	if b := s.cfg.Scheduler.DailyBlocked(); b != nil {
+		resp["blocked"] = b
+	}
 	// lateStart no rodapé do Monitoring (só quando há daily): reusa a fonte única
 	// de pontualidade (mesma flag do /api/daily/report), sem os counts.
 	if lastAt.Valid {

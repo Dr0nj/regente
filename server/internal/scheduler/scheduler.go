@@ -63,6 +63,9 @@ type Scheduler struct {
 	// definition carregada (ver RunDaily). Sem isso o aviso sairia a cada tick.
 	emptyDailyLoggedFor string
 
+	// dailyBlock — a daily de hoje está devida e falhando (ver daily_block.go).
+	dailyBlock dailyBlockState
+
 	// DemoMode — SEM agente online: true = mock-finaliza OK (demo/playground);
 	// false (default, honesto) = a instance volta pra WAITING e o tick re-tenta
 	// quando um agente com a capability conectar. Flag -demo-mode no main.
@@ -681,6 +684,7 @@ func (s *Scheduler) autoDailyIfDue() {
 	today := calendar.BusinessDate(now)
 	if run, err := s.DailyRun(today); err == nil {
 		if !run.CanResume {
+			s.clearDailyBlocked("") // abriu por outro caminho (ex.: daily/run manual)
 			return
 		}
 	} else if err != sql.ErrNoRows {
@@ -691,15 +695,17 @@ func (s *Scheduler) autoDailyIfDue() {
 		return
 	}
 	if _, err := s.dailySync(); err != nil {
-		log.Printf("[scheduler] daily %s skipped: %v", today, err)
+		s.noteDailyBlocked(today, "git-sync", err)
 		return
 	}
+	s.clearDailyBlocked("git-sync")
 	if _, _, err := s.MaterializeDaily(today); err != nil {
 		if err != errNoDailyDefinitions {
-			log.Printf("[scheduler] daily %s incomplete: %v", today, err)
+			s.noteDailyBlocked(today, "materialize", err)
 		}
 		return
 	}
+	s.clearDailyBlocked("")
 	s.auditGC()
 	s.outputGC()
 	s.archiveGC()

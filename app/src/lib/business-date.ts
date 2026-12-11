@@ -23,6 +23,7 @@ export interface DailyStatusPayload {
   lastRunAt?: string;
   serverNow?: string;
   lateStart?: boolean;
+  blocked?: { orderDate: string; stage: string; reason: string; since: string; lastAt: string; attempts: number };
 }
 
 /* ── Quem mudou de dia precisa avisar ──

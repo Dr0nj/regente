@@ -1630,6 +1630,19 @@ components:
         lastRunDate: { type: string, format: date }
         lastRunAt: { type: string }
         serverNow: { type: string, format: date-time }
+        blocked:
+          type: object
+          description: |
+            Present only while today's daily is due but cannot open (for example
+            the workspace Git token expired). The server keeps retrying; the field
+            disappears once the daily opens. `reason` never carries URL credentials.
+          properties:
+            orderDate: { type: string, format: date }
+            stage: { type: string, enum: [git-sync, materialize] }
+            reason: { type: string }
+            since: { type: string, format: date-time }
+            lastAt: { type: string, format: date-time }
+            attempts: { type: integer, description: Refused attempts since `since` (in-memory; resets on restart). }
     DailyReport:
       type: object
       properties:

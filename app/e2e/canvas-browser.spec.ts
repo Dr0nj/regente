@@ -397,3 +397,22 @@ test("minimap supports keyboard resize, camera navigation and legend dismissal",
   for (let i = 0; i < 30 && await into.isEnabled(); i++) await into.click();
   await expect(canvasZoom).toHaveText("400%"); await expect(into).toBeDisabled();
 });
+
+// VPS 2026-12-11: token do Git expirado pulou a daily por 8 dias e a tela só
+// dizia "No instance today". Com o server reportando o bloqueio, o board vazio
+// tem de dizer O QUE falhou e o rodapé tem de marcar a daily como bloqueada.
+test("blocked daily explains why the board is empty", async ({ page }) => {
+  await mock(page, 0);
+  await page.route("**/api/daily/status", route => route.fulfill({ json: {
+    orderDate: "2026-11-06", dailyAt: "00:00", timezone: "UTC",
+    blocked: { orderDate: "2026-11-06", stage: "git-sync", reason: "git sync: authentication required: Invalid username or token",
+      since: "2026-11-06T00:00:02Z", lastAt: "2026-11-06T03:00:00Z", attempts: 5400 },
+  }, headers: { "X-CSRF-Token": "synthetic" } }));
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto(base);
+  await expect(page.getByText("Daily 2026-11-06 did not open")).toBeVisible();
+  await expect(page.getByText(/Invalid username or token/).first()).toBeVisible();
+  await expect(page.getByText(/Settings → GitHub/)).toBeVisible();
+  await expect(page.getByText("No instance today")).toHaveCount(0);
+  await expect(page.getByTestId("daily-blocked")).toContainText("Daily 2026-11-06 blocked · git-sync");
+});

@@ -39,6 +39,17 @@ export interface DailyStatus {
   lastRunAt?: string;    // timestamp do daily_runs (RFC3339 UTC)
   serverNow?: string;    // RFC3339 já na timezone da daily (com offset)
   lateStart?: boolean;   // daily materializou > horário configurado + 5min (pontualidade)
+  blocked?: DailyBlock;  // daily de hoje devida mas falhando ao abrir (ex.: token do Git expirado)
+}
+
+/** A daily de hoje está devida e o server não consegue abri-la (2026-12-11). */
+export interface DailyBlock {
+  orderDate: string;
+  stage: "git-sync" | "materialize" | string;
+  reason: string;
+  since: string;    // RFC3339
+  lastAt: string;   // RFC3339
+  attempts: number;
 }
 
 // SQLite grava CURRENT_TIMESTAMP como "YYYY-MM-DD HH:MM:SS" em UTC SEM
