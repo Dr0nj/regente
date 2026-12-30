@@ -22,6 +22,7 @@ type candidateIndex struct {
 	plans            map[[32]byte]cachedPlan
 	planOrder        [][32]byte
 	date, cursor     string
+	waiting          waitingCursor
 	nextReconcile    time.Time
 	pending          map[string]bool
 	queue            []string
@@ -176,6 +177,69 @@ func (c *candidateIndex) observe(s *Scheduler, r instRow, defs map[string]domain
 	}
 }
 
+// Ao reiniciar ou mudar de diária, recuperar primeiro a fila em espera.
+// O cursor do índice parcial não depende de notificações já consumidas nem
+// dos registros terminais. O caminho normal relê cada estado e aplica os gates.
+// A varredura completa continua inclusive para remover candidatos obsoletos.
+type waitingCursor struct {
+	at   any
+	id   string
+	done bool
+}
+
+func (s *Scheduler) recoverWaiting(today string) error {
+	c := s.incremental
+	c.mu.Lock()
+	cur := c.waiting
+	skip := cur.done || len(c.queue)-c.queueHead >= 256
+	c.mu.Unlock()
+	if skip {
+		return nil
+	}
+	// O SQLite compara a representação persistida da data. Não perder o
+	// formato de datas antigas ao fazer o round trip por time.Time.
+	col := "scheduled_at"
+	from := "instances"
+	if s.db.Dialect() == db.SQLite {
+		col = "CAST(scheduled_at AS TEXT)"
+		from += " INDEXED BY instances_waiting_recovery"
+	}
+	query := "SELECT id," + col + " FROM " + from + " WHERE order_date=? AND status='WAITING'"
+	args := []any{today}
+	if cur.at != nil {
+		query += " AND (scheduled_at,id)>(?,?)"
+		args = append(args, cur.at, cur.id)
+	}
+	rows, err := s.db.Query(query+" ORDER BY scheduled_at,id LIMIT 256", args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		if err = rows.Scan(&cur.id, &cur.at); err != nil {
+			return err
+		}
+		ids = append(ids, cur.id)
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	if err = rows.Close(); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.date == today {
+		for _, id := range ids {
+			c.enqueue(id)
+		}
+		cur.done = len(ids) < 256
+		c.waiting = cur
+	}
+	return nil
+}
+
 func (s *Scheduler) tickCandidates(today string, now time.Time) ([]instRow, error) {
 	defer telemetry.Measure(telemetry.SchedulerCandidates)()
 	c := s.incremental
@@ -188,6 +252,7 @@ func (s *Scheduler) tickCandidates(today string, now time.Time) ([]instRow, erro
 	c.mu.Lock()
 	if c.date != today {
 		c.date = today
+		c.waiting = waitingCursor{}
 		c.cursor = ""
 		c.nextReconcile = time.Time{}
 		c.pending = map[string]bool{}
@@ -199,6 +264,9 @@ func (s *Scheduler) tickCandidates(today string, now time.Time) ([]instRow, erro
 		c.conditions = nil
 	}
 	c.mu.Unlock()
+	if err := s.recoverWaiting(today); err != nil {
+		return nil, err
+	}
 	// Consumo coalescido e limitado. A versão evita apagar evento posterior à
 	// leitura. Crash após consumo é recuperado pela passagem keyset completa.
 	changes, err := s.db.Query("SELECT instance_id,version FROM scheduler_changes ORDER BY changed_at,instance_id LIMIT 256")

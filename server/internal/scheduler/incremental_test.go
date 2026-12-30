@@ -264,3 +264,70 @@ func TestIncrementalHistoryDoesNotDelayNewWaitingCandidate(t *testing.T) {
 	}
 	t.Fatal("histórico terminal impediu candidato novo de chegar ao primeiro tick")
 }
+
+func TestRestartWaitingBeforeTerminalHistory(t *testing.T) {
+	t.Run("sqlite", func(t *testing.T) {
+		testWaitingRestart(t, newTestScheduler(t))
+	})
+	t.Run("postgres", func(t *testing.T) {
+		d, err := db.Open(db.Postgres, durablePGDSN(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer d.Close()
+		if err = db.Migrate(d); err != nil {
+			t.Fatal(err)
+		}
+		s := New(storage.NewFileStore(t.TempDir(), false), d, hub.New(), 10*time.Millisecond)
+		defer s.Stop()
+		testWaitingRestart(t, s)
+	})
+}
+
+func testWaitingRestart(t *testing.T, s *Scheduler) {
+	t.Helper()
+	s.EnableIncremental()
+	now := s.Now()
+	tx, err := s.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	for i := range 1800 {
+		status := "OK"
+		if i >= 1200 {
+			status = "WAITING"
+		}
+		if _, err = tx.Exec("INSERT INTO instances(id,definition_id,order_date,status,scheduled_at) VALUES(?,'recovery',?,?,?)", fmt.Sprintf("job-%04d", i), s.TodayDate(), status, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Simular uma queda depois de consumir as notificações.
+	if _, err = tx.Exec("DELETE FROM scheduler_changes"); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	for n := range 3 {
+		rows, err := s.tickCandidates(s.TodayDate(), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := 0
+		for _, r := range rows {
+			if r.Status == "WAITING" {
+				if want := fmt.Sprintf("job-%04d", 1200+n*256+found); r.ID != want {
+					t.Fatalf("recebido %s, esperado %s", r.ID, want)
+				}
+				found++
+			}
+		}
+		if found != min(256, 600-n*256) {
+			t.Fatalf("página %d com %d esperas", n, found)
+		}
+	}
+	if !s.incremental.waiting.done || s.incremental.pages != 3 {
+		t.Fatal("varreduras de recuperação incompletas")
+	}
+}

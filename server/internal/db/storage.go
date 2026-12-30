@@ -29,3 +29,7 @@ func scanAudit(row interface{ Scan(...any) error }, r *AuditRecord) error {
 	r.Payload = raw
 	return nil
 }
+
+func schemaV36() string {
+	return `CREATE INDEX instances_waiting_recovery ON instances(order_date,scheduled_at,id) WHERE status='WAITING';`
+}
