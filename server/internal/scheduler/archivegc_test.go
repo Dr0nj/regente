@@ -7,6 +7,8 @@ package scheduler
 import (
 	"bufio"
 	"encoding/json"
+	"github.com/klauspost/compress/zstd"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,6 +31,47 @@ func setupArchiveTest(t *testing.T) (*Scheduler, string) {
 	dir := t.TempDir()
 	setSetting(t, s, "archive_dir", dir)
 	return s, dir
+}
+
+func TestArchiveGCPreservesUnresolvedAndStopsOnError(t *testing.T) {
+	s, _ := setupArchiveTest(t)
+	day := "2020-01-01"
+	seedInstance(t, s, "i-unresolved", day, "WAITING")
+	if s.archiveDay(day) == nil {
+		t.Fatal("arquivou execução em espera")
+	}
+	mustExec(t, s, "UPDATE instances SET status='OK' WHERE id='i-unresolved'")
+	mustExec(t, s, "INSERT INTO instance_events(instance_id, kind, message) VALUES('i-unresolved','job.finished','ok')")
+	mustExec(t, s, "CREATE TRIGGER reject_gc BEFORE DELETE ON instance_events BEGIN SELECT RAISE(ABORT,'synthetic failure'); END")
+	if s.archiveDay(day) == nil || countRows(t, s, "instances") != 1 {
+		t.Fatal("continuou após falha do expurgo")
+	}
+}
+func TestArchiveGCCompressed(t *testing.T) {
+	t.Setenv("REGENTE_ARCHIVE_ZSTD", "1")
+	s, dir := setupArchiveTest(t)
+	seedInstance(t, s, "i-zstd", "2020-01-01", "OK")
+	if err := s.archiveDay("2020-01-01"); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(filepath.Join(dir, "instances-2020-01-01.ndjson.zst"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	r, err := zstd.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	b, err := io.ReadAll(r)
+	var row map[string]any
+	if err != nil || json.Unmarshal(b, &row) != nil || row["id"] != "i-zstd" || row["output"] != "saida-i-zstd" {
+		t.Fatal("arquivo comprimido inválido", err)
+	}
+	if countRows(t, s, "instances") != 0 {
+		t.Fatal("arquivamento incompleto")
+	}
 }
 
 func TestArchiveGC_DefaultInfinitoNaoMexe(t *testing.T) {

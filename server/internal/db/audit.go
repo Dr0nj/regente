@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Dr0nj/regente-server/internal/packing"
 	"github.com/Dr0nj/regente-server/internal/telemetry"
 	"os"
 	"regexp"
@@ -297,7 +298,7 @@ func (t *Tx) appendAudit(payload AuditPayload) error {
 		q string
 		a []any
 	}{
-		{"INSERT INTO security_audit(seq,ts,previous,payload,hash,signature) VALUES(?,?,?,?,?,?)", []any{r.Seq, r.TS, r.Previous, r.Payload, r.Hash, r.Signature}},
+		{"INSERT INTO security_audit(seq,ts,previous,payload,hash,signature) VALUES(?,?,?,?,?,?)", []any{r.Seq, r.TS, r.Previous, packing.Encode(r.Payload), r.Hash, r.Signature}},
 		{"INSERT INTO audit_delivery(seq,category) VALUES(?,?)", []any{r.Seq, category}},
 		{"UPDATE audit_head SET seq=?,hash=? WHERE id=1", []any{r.Seq, r.Hash}},
 	} {
@@ -334,7 +335,7 @@ func (d *DB) AuditRecords(after int64, limit int) ([]AuditRecord, error) {
 	out := []AuditRecord{}
 	for rows.Next() {
 		r := AuditRecord{Stream: stream}
-		if err = rows.Scan(&r.Seq, &r.TS, &r.Previous, &r.Payload, &r.Hash, &r.Signature); err != nil {
+		if err = scanAudit(rows, &r); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -372,7 +373,7 @@ func (d *DB) VerifyAudit() error {
 	var cursor int64
 	for rows.Next() {
 		r := AuditRecord{Stream: stream}
-		if err = rows.Scan(&r.Seq, &r.TS, &r.Previous, &r.Payload, &r.Hash, &r.Signature); err != nil {
+		if err = scanAudit(rows, &r); err != nil {
 			return err
 		}
 		if err = VerifyAuditRecord(r, key, previous, cursor+1); err != nil {

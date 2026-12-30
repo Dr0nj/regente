@@ -63,6 +63,18 @@ func TestArchiveAPI_ListaEBaixa(t *testing.T) {
 	}
 }
 
+func TestCompressedArchiveDownload(t *testing.T) {
+	srv, d := newOpsTestServer(t)
+	name := "instances-2020-01-01.ndjson.zst"
+	if err := os.WriteFile(filepath.Join(setArchiveDir(t, d), name), []byte("packed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	resp := doReq(t, srv.Client(), http.MethodGet, srv.URL+"/api/archive/"+name, "test-token", "")
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "application/zstd" {
+		t.Fatal(resp.StatusCode)
+	}
+}
 func TestArchiveAPI_NomeInvalidoE404(t *testing.T) {
 	srv, d := newOpsTestServer(t)
 	c := srv.Client()

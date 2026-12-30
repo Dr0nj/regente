@@ -34,6 +34,52 @@ Transport/5xx/429 failures retry with bounded exponential delay. Invalid ACKs an
 
 Mandatory ledger and collector retention is indefinite. The operational `audit_retention_days` setting does not purge either ledger or unacknowledged outbox entries. Archive complete verified snapshots to protected storage according to the installation's retention policy. Online pruning, key rotation and multi-stream collector rotation are not implemented; plan disk capacity and use one collector journal per stream. Do not delete prefixes or claim a shorter retention guarantee without an implemented archive/checkpoint protocol.
 
+## Storage and upgrade (schema 35)
+
+The producer keeps every signed record and receipt. It can store a payload as
+lossless Zstandard text when smaller. Verification and export decode those
+bytes before checking the original signature. The external protocol is
+unchanged. Only outstanding deliveries need secondary indexes. Back up the
+database and key before upgrading. Earlier binaries cannot read schema 35.
+
+The collector still accepts JSONL journals. To convert a verified backup
+rehearsal or upgrade a stopped, single-writer collector, start the new collector
+with `-audit-collector-compress` or `REGENTE_COLLECTOR_COMPRESS=1`. Allow
+space for both files. The collector checks every signature and link, writes
+checksummed blocks in a private sibling file, syncs and reads the entire copy
+back, compares the logical records, checks the original file identity, then
+replaces it atomically. Conversion and replay can take time. Plan exporter
+capacity and retry budgets before maintenance. A failed conversion before
+replacement leaves the original intact. Never start two writers.
+
+The RGAUD1 file contains length-prefixed Zstandard blocks, including synced
+batches. It is a single backup unit, not a standalone JSONL or zstd stream.
+The new collector detects it even without the flag. Keep the new reader when
+restoring, never truncate or rotate individual blocks, and compare the last
+independent receipt. A sparse in-memory index seeks into the verified journal
+for duplicate receipts. Startup still verifies the entire chain.
+
+Automatic scheduling shares identical frozen daily plans by SHA-256. Each
+business date still has its own revision and plan checksum. The internal
+scheduler converts at most one validated completed inline plan per minute.
+New plans are limited to 1 GiB of uncompressed JSON. The scheduler reclaims
+at most 256 acknowledged transport bodies every five seconds, only for
+terminal success or failure with a durable result checksum older than 24 hours.
+Attempt identities, receipts, results and recovery information remain intact.
+Legacy rows remain readable. SQLite can reuse free pages without shrinking the file.
+
+Age-based instance, event and output expiration stays opt-in. With instance
+retention configured, `REGENTE_ARCHIVE_ZSTD=1` writes private
+`instances-YYYY-MM-DD.ndjson.zst` archives. The admin download returns
+the compressed file. Verify restoration before enabling expiration. Do not
+apply operational expiration to the signed ledger.
+
+For a storage-only stress test, run
+`REGENTE_STORAGE_MILLION=1 go test ./server/internal/scheduler -run TestMillionRetainedMessages -count=1 -timeout 25m -v`
+from the repository root. It seeds a disposable SQLite database and checks
+one million receipts after reclamation. End-to-end qualification still
+requires the [capacity profile](capacity.md).
+
 ## Integrity and restore
 
 Each signed record links to its predecessor. Startup and verification detect changed content, missing records and head inconsistencies. A database-only attacker cannot forge a new signature without the external private key. A complete rollback to an older internally valid database needs comparison with the independent collector checkpoint; local verification alone cannot detect that rollback.

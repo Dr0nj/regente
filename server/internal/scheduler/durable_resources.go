@@ -6,6 +6,7 @@ import (
 	"github.com/Dr0nj/regente-server/internal/db"
 	"github.com/Dr0nj/regente-server/internal/domain"
 	"github.com/Dr0nj/regente-server/internal/execution"
+	"github.com/Dr0nj/regente-server/internal/packing"
 )
 
 // Reconcilia a fonte durável, sem apagar reservas incertas ou órfãs. Um erro
@@ -56,7 +57,7 @@ func readResourceOrders(q rowQuerier) ([]resourceOrder, bool, error) {
 			return nil, false, err
 		}
 		var def domain.JobDefinition
-		if digest(raw) != sum || json.Unmarshal([]byte(raw), &def) != nil {
+		if raw, err = packing.Decode(raw, 1<<20); err != nil || digest(raw) != sum || json.Unmarshal([]byte(raw), &def) != nil {
 			return nil, false, execution.ErrConflict
 		}
 		for name, qty := range def.Resources {

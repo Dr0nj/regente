@@ -467,6 +467,8 @@ domínio**, não o binário.
 
 # ✅ Entregue *(tracking por tópico)*
 
+- **Armazenamento, schema 35** — plano compartilhado por conteúdo e revisão verificada, compressão sem alterar assinaturas, recibos esparsos no coletor e retirada em lotes dos corpos de transporte concluídos. A bancada de retenção não qualifica a execução de 1 milhão de jobs/dia.
+
 ### PERF e issue #39 — implementação e qualificação local concluídas (12/11/2026)
 
 **Publicação confirmada em 13/11:** conjunto publicado na release **v0.2.70**,
@@ -2513,6 +2515,8 @@ contra Postgres 16 real (Docker); **os dois últimos resíduos (secrets · SSH/s
 > nova da borda (7 asserções) — mais suíte do server, `go vet` e staticcheck limpos.
 
 ## 📜 Changelog de entregas
+
+- **2026-12-30 — Retenção e retomada:** planos idênticos compartilham conteúdo comprimido. Índices de entrega cobrem só pendências. Coletor suporta conversão verificada para blocos Zstandard. O histórico assinado permanece integral.
 
 - **2026-11-13 — recuperação de startup PERF:** remove o orçamento fixo de 30s
   das definições no servidor, permite ajustar timeout/cadência e diagnosticar o

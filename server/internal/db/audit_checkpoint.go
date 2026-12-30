@@ -152,7 +152,7 @@ func (d *DB) verifyAuditRange(ctx context.Context, stream string, key ed25519.Pu
 		}
 		for rows.Next() {
 			r := AuditRecord{Stream: stream}
-			if err = rows.Scan(&r.Seq, &r.TS, &r.Previous, &r.Payload, &r.Hash, &r.Signature); err != nil {
+			if err = scanAudit(rows, &r); err != nil {
 				rows.Close()
 				return err
 			}

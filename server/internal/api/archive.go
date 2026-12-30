@@ -22,7 +22,7 @@ import (
 
 // archiveFileRe — nomes que o GC gera (instances-YYYY-MM-DD[-N].ndjson). O
 // download só aceita nomes neste formato: nada de path traversal.
-var archiveFileRe = regexp.MustCompile(`^instances-\d{4}-\d{2}-\d{2}(-\d+)?\.ndjson$`)
+var archiveFileRe = regexp.MustCompile(`^instances-\d{4}-\d{2}-\d{2}(-\d+)?\.ndjson(\.zst)?$`)
 
 // apiArchiveDir resolve settings.archive_dir (default ./archive) — mesma chave
 // e mesmo default do scheduler.archiveDir.
@@ -97,7 +97,11 @@ func (s *server) downloadArchive(w http.ResponseWriter, r *http.Request) {
 	if info, err := f.Stat(); err == nil {
 		mt = info.ModTime()
 	}
-	w.Header().Set("Content-Type", "application/x-ndjson")
+	if strings.HasSuffix(name, ".zst") {
+		w.Header().Set("Content-Type", "application/zstd")
+	} else {
+		w.Header().Set("Content-Type", "application/x-ndjson")
+	}
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	http.ServeContent(w, r, name, mt, f)
 }

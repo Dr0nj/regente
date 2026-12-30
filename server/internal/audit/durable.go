@@ -15,8 +15,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"runtime"
-	"strings"
 	"sync"
 	"time"
 
@@ -248,72 +246,18 @@ func ValidateDestination(raw, token string, production bool) error {
 
 // Coletor independente: possui apenas chave pública e arquivo próprio. ACK implica Sync.
 type Collector struct {
-	mu       sync.Mutex
-	file     *os.File
-	public   ed25519.PublicKey
-	token    string
-	last     ACK
-	receipts map[int64]ACK
-	broken   bool
+	mu     sync.Mutex
+	file   *os.File
+	public ed25519.PublicKey
+	token  string
+	last   ACK
+	points []point
+	end    int64
+	packed bool
+	broken bool
 }
 
-func OpenCollector(path, publicHex, token string) (*Collector, error) {
-	key, err := hex.DecodeString(strings.TrimSpace(publicHex))
-	if err != nil || len(key) != ed25519.PublicKeySize || len(token) < 32 {
-		return nil, fmt.Errorf("collector requires a public key and a token of at least 32 characters")
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0600)
-	if err != nil {
-		return nil, err
-	}
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0) {
-		f.Close()
-		return nil, fmt.Errorf("collector journal requires an owner-only regular file")
-	}
-	c := &Collector{file: f, public: key, token: token, receipts: map[int64]ACK{}}
-	dec := json.NewDecoder(f)
-	for {
-		var r db.AuditRecord
-		err = dec.Decode(&r)
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			f.Close()
-			return nil, fmt.Errorf("collector journal is incomplete; restore a verified copy")
-		}
-		if err = c.accept(r, false); err != nil {
-			f.Close()
-			return nil, err
-		}
-	}
-	return c, nil
-}
-func (c *Collector) Close() error { c.mu.Lock(); defer c.mu.Unlock(); return c.file.Close() }
-func (c *Collector) accept(r db.AuditRecord, persist bool) error {
-	if r.Stream == "" || (c.last.Stream != "" && r.Stream != c.last.Stream) {
-		return fmt.Errorf("collector stream mismatch")
-	}
-	if err := db.VerifyAuditRecord(r, c.public, c.last.Hash, c.last.Seq+1); err != nil {
-		return err
-	}
-	if persist {
-		b, _ := json.Marshal(r)
-		b = append(b, '\n')
-		if _, err := c.file.Write(b); err != nil {
-			c.broken = true
-			return err
-		}
-		if err := c.file.Sync(); err != nil {
-			c.broken = true
-			return err
-		}
-	}
-	c.last = ACK{Stream: r.Stream, Seq: r.Seq, Hash: r.Hash}
-	c.receipts[r.Seq] = c.last
-	return nil
-}
+func (c *Collector) Close() error    { c.mu.Lock(); defer c.mu.Unlock(); return c.file.Close() }
 func (c *Collector) Checkpoint() ACK { c.mu.Lock(); defer c.mu.Unlock(); return c.last }
 func (c *Collector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+c.token)) != 1 {
@@ -353,6 +297,14 @@ func (c *Collector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "journal requires recovery", http.StatusServiceUnavailable)
 		return
 	}
+	duplicates := 0
+	for duplicates < len(records) && records[duplicates].Seq <= c.last.Seq {
+		duplicates++
+	}
+	if !c.matches(records[:duplicates]) {
+		http.Error(w, "conflicting duplicate", http.StatusConflict)
+		return
+	}
 	ack := c.last
 	var journal bytes.Buffer
 	var added []ACK
@@ -361,11 +313,7 @@ func (c *Collector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "batch gap", http.StatusConflict)
 			return
 		}
-		if old, duplicate := c.receipts[record.Seq]; duplicate {
-			if old.Stream != record.Stream || old.Hash != record.Hash || db.VerifyAuditRecord(record, c.public, record.Previous, record.Seq) != nil {
-				http.Error(w, "conflicting duplicate", http.StatusConflict)
-				return
-			}
+		if i < duplicates {
 			continue
 		}
 		if record.Stream == "" || (ack.Stream != "" && record.Stream != ack.Stream) || db.VerifyAuditRecord(record, c.public, ack.Hash, ack.Seq+1) != nil {
@@ -377,8 +325,17 @@ func (c *Collector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		added = append(added, ack)
 	}
 	if journal.Len() > 0 {
-		n, err := c.file.Write(journal.Bytes())
-		if err == nil && n != journal.Len() {
+		body := journal.Bytes()
+		var err error
+		if c.packed {
+			body, err = frame(body)
+			if err != nil {
+				http.Error(w, "invalid journal frame", http.StatusBadRequest)
+				return
+			}
+		}
+		n, err := c.file.Write(body)
+		if err == nil && n != len(body) {
 			err = io.ErrShortWrite
 		}
 		if err == nil {
@@ -389,15 +346,15 @@ func (c *Collector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "journal requires recovery", http.StatusServiceUnavailable)
 			return
 		}
-		c.last = ack
 		for _, receipt := range added {
-			c.receipts[receipt.Seq] = receipt
+			c.remember(receipt, c.end)
 		}
+		c.end += int64(n)
 	}
 	// Replay antigo confirma somente o prefixo enviado, nunca o head além dele.
 	last := records[len(records)-1]
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(c.receipts[last.Seq])
+	_ = json.NewEncoder(w).Encode(ACK{last.Stream, last.Seq, last.Hash})
 }
 
 const MaxBatchRecords = 128

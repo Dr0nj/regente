@@ -83,8 +83,8 @@ func (s *Scheduler) MaterializeDaily(date string) (run *DailyRun, created int, e
 	if !run.CanResume {
 		return run, 0, nil
 	}
-	var raw, sum string
-	if err = s.db.QueryRow(`SELECT plan_json,plan_checksum FROM daily_runs WHERE order_date=?`, date).Scan(&raw, &sum); err != nil {
+	raw, sum, err := s.loadPlan(date)
+	if err != nil {
 		return run, 0, err
 	}
 	// O diagnóstico de falha só altera ciclos ainda abertos. Um concorrente que
@@ -200,8 +200,8 @@ func (s *Scheduler) freezeDailyPlan(date string) error {
 	if e != nil {
 		return e
 	}
-	// Uma linha congela toda a fonte. Não há instances até esta escrita terminar.
-	e = s.leaderExec(`INSERT INTO daily_runs(order_date,started_at,state,target_commit_sha,expected_count,plan_json,plan_checksum) VALUES(?,?,'planning',?,?,?,?) ON CONFLICT(order_date) DO NOTHING`, date, s.Now(), sha, len(plan), string(raw), planDigest(date, sha, string(raw)))
+	// O vínculo e o conteúdo durável entram na mesma transação.
+	e = s.storePlan(date, sha, len(plan), string(raw), false)
 	if e == nil {
 		s.dailyChanged(date)
 	}

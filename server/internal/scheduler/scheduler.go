@@ -404,6 +404,9 @@ func (s *Scheduler) Defs() []domain.JobDefinition {
 // dispara Tick(). Usado quando -scheduler=internal (default).
 func (s *Scheduler) Run(ctx context.Context) {
 	s.reloadDefs()
+	maintenance := time.NewTicker(5 * time.Second)
+	defer maintenance.Stop()
+	var nextPlan time.Time
 	t := time.NewTicker(s.tick)
 	defer t.Stop()
 	for {
@@ -412,6 +415,18 @@ func (s *Scheduler) Run(ctx context.Context) {
 			return
 		case <-t.C:
 			s.Tick()
+		case now := <-maintenance.C:
+			if s.isLeader() {
+				if now.After(nextPlan) {
+					nextPlan = now.Add(time.Minute)
+					if err := s.compactOldPlan(); err != nil {
+						log.Printf("[scheduler] daily plan maintenance: %v", err)
+					}
+				}
+				if err := s.releaseDelivered(now.Add(-24 * time.Hour)); err != nil {
+					log.Printf("[scheduler] dispatch maintenance: %v", err)
+				}
+			}
 		}
 	}
 }

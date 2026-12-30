@@ -596,6 +596,7 @@ var sqliteMigrations = []migration{
 	{version: 32, sql: schemaV32()},
 	{version: 33, sql: schemaV33(SQLite)},
 	{version: 34, sql: schemaV34()},
+	{version: 35, sql: schemaV35()},
 }
 
 var pgMigrations = []migration{
@@ -633,6 +634,7 @@ var pgMigrations = []migration{
 	{version: 32, sql: schemaV32()},
 	{version: 33, sql: schemaV33(Postgres)},
 	{version: 34, sql: schemaV34()},
+	{version: 35, sql: schemaV35()},
 }
 
 // schemaV23 — ST-1 (Statistics honesta, 2026-08-05): a EXECUÇÃO vira linha

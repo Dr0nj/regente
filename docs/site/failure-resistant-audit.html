@@ -106,6 +106,45 @@ sudo bash /var/lib/regente/deploy/audit/install-audit-collector.sh /secure/sourc
 <p><code>-audit-capacity</code> defaults to 100000 unacknowledged security records. Access denials have a separate capacity of 1000 and control intents/results have 10000. A full category refuses new records in that category. Output and operational telemetry never consume those budgets. Delivery is at least once; acknowledgement only changes transport state and never deletes the signed record. With no destination configured the local ledger remains durable and eventually refuses work at the configured capacity.</p>
 <p><code>GET /api/audit/security?after=SEQ</code> returns up to 500 signed records. <code>GET /api/audit/security/status</code> reports the head, pending count, dead letters and full integrity verification. Both require administrator access. Alert on pending growth, dead letters and failed integrity. Prometheus exposes <code>regente_audit_pending</code>, <code>regente_audit_dead_letters</code>, <code>regente_audit_oldest_pending_seconds</code> and a storage-unavailable gauge on read failure. Alert when lag exceeds the installation budget or dead letters are nonzero. The exporter drains at most 100 sequential successful acknowledgements per tick, stopping on empty backlog, backoff, error or cancellation. Ordering, signatures and durable collector receipts remain unchanged. The eight-record measurement and whole-system limits are recorded in <a href="capacity.html">capacity</a>; this bound is not a guaranteed records-per-second rate.</p>
 <p>Mandatory ledger and collector retention is indefinite. The operational <code>audit_retention_days</code> setting does not purge either ledger or unacknowledged outbox entries. Archive complete verified snapshots to protected storage according to the installation's retention policy. Online pruning, key rotation and multi-stream collector rotation are not implemented; plan disk capacity and use one collector journal per stream. Do not delete prefixes or claim a shorter retention guarantee without an implemented archive/checkpoint protocol.</p>
+<h2 id="storage-and-upgrade-schema-35">Storage and upgrade (schema 35)</h2>
+<p>The producer keeps every signed record and receipt. It can store a payload as
+lossless Zstandard text when smaller. Verification and export decode those
+bytes before checking the original signature. The external protocol is
+unchanged. Only outstanding deliveries need secondary indexes. Back up the
+database and key before upgrading. Earlier binaries cannot read schema 35.</p>
+<p>The collector still accepts JSONL journals. To convert a verified backup
+rehearsal or upgrade a stopped, single-writer collector, start the new collector
+with <code>-audit-collector-compress</code> or <code>REGENTE_COLLECTOR_COMPRESS=1</code>. Allow
+space for both files. The collector checks every signature and link, writes
+checksummed blocks in a private sibling file, syncs and reads the entire copy
+back, compares the logical records, checks the original file identity, then
+replaces it atomically. Conversion and replay can take time. Plan exporter
+capacity and retry budgets before maintenance. A failed conversion before
+replacement leaves the original intact. Never start two writers.</p>
+<p>The RGAUD1 file contains length-prefixed Zstandard blocks, including synced
+batches. It is a single backup unit, not a standalone JSONL or zstd stream.
+The new collector detects it even without the flag. Keep the new reader when
+restoring, never truncate or rotate individual blocks, and compare the last
+independent receipt. A sparse in-memory index seeks into the verified journal
+for duplicate receipts. Startup still verifies the entire chain.</p>
+<p>Automatic scheduling shares identical frozen daily plans by SHA-256. Each
+business date still has its own revision and plan checksum. The internal
+scheduler converts at most one validated completed inline plan per minute.
+New plans are limited to 1 GiB of uncompressed JSON. The scheduler reclaims
+at most 256 acknowledged transport bodies every five seconds, only for
+terminal success or failure with a durable result checksum older than 24 hours.
+Attempt identities, receipts, results and recovery information remain intact.
+Legacy rows remain readable. SQLite can reuse free pages without shrinking the file.</p>
+<p>Age-based instance, event and output expiration stays opt-in. With instance
+retention configured, <code>REGENTE_ARCHIVE_ZSTD=1</code> writes private
+<code>instances-YYYY-MM-DD.ndjson.zst</code> archives. The admin download returns
+the compressed file. Verify restoration before enabling expiration. Do not
+apply operational expiration to the signed ledger.</p>
+<p>For a storage-only stress test, run
+<code>REGENTE_STORAGE_MILLION=1 go test ./server/internal/scheduler -run TestMillionRetainedMessages -count=1 -timeout 25m -v</code>
+from the repository root. It seeds a disposable SQLite database and checks
+one million receipts after reclamation. End-to-end qualification still
+requires the <a href="capacity.html">capacity profile</a>.</p>
 <h2 id="integrity-and-restore">Integrity and restore</h2>
 <p>Each signed record links to its predecessor. Startup and verification detect changed content, missing records and head inconsistencies. A database-only attacker cannot forge a new signature without the external private key. A complete rollback to an older internally valid database needs comparison with the independent collector checkpoint; local verification alone cannot detect that rollback.</p>
 <p>Save the collector's last verified receipt (<code>stream</code>, <code>seq</code>, <code>hash</code>) independently of database backups. Restore the database, protected signing key and collector journal into new targets. Verify before admitting jobs:</p>

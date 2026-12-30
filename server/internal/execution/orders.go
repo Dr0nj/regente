@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/Dr0nj/regente-server/internal/db"
 	"github.com/Dr0nj/regente-server/internal/domain"
+	"github.com/Dr0nj/regente-server/internal/packing"
 	"slices"
 	"strings"
 )
@@ -117,7 +118,7 @@ func (e *Engine) CreateOrder(source, key string) (Order, error) {
 	if err != nil {
 		return Order{}, err
 	}
-	_, err = e.DB.Exec(`INSERT INTO lab_orders(id,source_instance_id,request_key,snapshot,snapshot_checksum,environment,state,created_at) VALUES(?,?,?,?,?,?,'ready',?) ON CONFLICT(request_key) DO NOTHING`, id, source, key, raw, checksum(raw), def.Environment, e.now())
+	_, err = e.DB.Exec(`INSERT INTO lab_orders(id,source_instance_id,request_key,snapshot,snapshot_checksum,environment,state,created_at) VALUES(?,?,?,?,?,?,'ready',?) ON CONFLICT(request_key) DO NOTHING`, id, source, key, packing.Snapshot(raw), checksum(raw), def.Environment, e.now())
 	if err != nil {
 		return Order{}, err
 	}
@@ -176,7 +177,7 @@ func (e *Engine) Start(orderID, agent, key, intent string) (Attempt, error) {
 		return Attempt{}, err
 	}
 	var def domain.JobDefinition
-	if checksum(raw) != sum || json.Unmarshal([]byte(raw), &def) != nil {
+	if raw, err = packing.Decode(raw, 1<<20); err != nil || checksum(raw) != sum || json.Unmarshal([]byte(raw), &def) != nil {
 		return Attempt{}, ErrInvalid
 	}
 	var machineEnv string

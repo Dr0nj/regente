@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/Dr0nj/regente-server/internal/domain"
+	"github.com/Dr0nj/regente-server/internal/packing"
 )
 
 func (e *Engine) RuntimeOrder(instance string) (Order, error) {
@@ -51,7 +52,7 @@ func (e *Engine) CreateRuntimeOrder(instance string) (Order, error) {
 	if err != nil {
 		return Order{}, err
 	}
-	if _, err = tx.Exec("INSERT INTO lab_orders(id,source_instance_id,request_key,snapshot,snapshot_checksum,environment,state,created_at,runtime) VALUES(?,?,?,?,?,?,'ready',?,1) ON CONFLICT(request_key) DO NOTHING", id, instance, "runtime:"+instance, raw, checksum(raw), def.Environment, e.now()); err != nil {
+	if _, err = tx.Exec("INSERT INTO lab_orders(id,source_instance_id,request_key,snapshot,snapshot_checksum,environment,state,created_at,runtime) VALUES(?,?,?,?,?,?,'ready',?,1) ON CONFLICT(request_key) DO NOTHING", id, instance, "runtime:"+instance, packing.Snapshot(raw), checksum(raw), def.Environment, e.now()); err != nil {
 		return Order{}, err
 	}
 	if err = tx.QueryRow("SELECT id FROM lab_orders WHERE request_key=? AND runtime=1", "runtime:"+instance).Scan(&id); err != nil {
