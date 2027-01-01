@@ -189,7 +189,7 @@ func (d *DB) WithAuditIdentity(identity AuditIdentity) *DB {
 var mutationRE = regexp.MustCompile(`(?i)\b(INSERT(?:\s+OR\s+(?:REPLACE|IGNORE))?\s+INTO|UPDATE|DELETE\s+FROM)\s+([a-z_][a-z_0-9]*)`)
 
 // Estas tabelas são telemetria, output ou locks; nunca são apresentadas como trilha obrigatória.
-var auditTelemetry = map[string]bool{"agents": true, "execution_agent_capacity": true, "execution_queue_lock": true, "instance_events": true, "instance_output": true, "execution_output": true, "sla_breaches": true, "alert_events": true, "auth_transactions": true, "web_tickets": true, "meta_flags": true, "scheduler_changes": true}
+var auditTelemetry = map[string]bool{"agents": true, "execution_agent_capacity": true, "execution_queue_lock": true, "instance_events": true, "instance_event_cursor": true, "instance_output": true, "execution_output": true, "sla_breaches": true, "alert_events": true, "auth_transactions": true, "web_tickets": true, "meta_flags": true, "scheduler_changes": true}
 
 func mutation(query string) (Mutation, bool) {
 	// Projeções exatas de telemetria/output; qualquer mudança de estado, razão,

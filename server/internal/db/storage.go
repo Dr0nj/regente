@@ -33,3 +33,17 @@ func scanAudit(row interface{ Scan(...any) error }, r *AuditRecord) error {
 func schemaV36() string {
 	return `CREATE INDEX instances_waiting_recovery ON instances(order_date,scheduled_at,id) WHERE status='WAITING';`
 }
+
+// O recibo é transacional com instance_events. Apenas o SQLite de arquivo
+// precisa de uma fila independente do lock do banco principal.
+func schemaV37(d Dialect) string {
+	q := `CREATE TABLE instance_event_cursor (
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ stream TEXT NOT NULL,
+ delivered BIGINT NOT NULL CHECK(delivered>=0)
+ );`
+	if d == SQLite {
+		q += `INSERT INTO instance_event_cursor(id,stream,delivered) VALUES(1,lower(hex(randomblob(16))),0);`
+	}
+	return q
+}

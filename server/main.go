@@ -821,6 +821,7 @@ func main() {
 	//   -role=all|api|scheduler   (REGENTE_ROLE)   — quais responsabilidades este nó assume
 	//   -scheduler=internal|external (REGENTE_SCHEDULER) — ticker em goroutine vs cron externo
 	// Defaults (all+internal) = daemon clássico, comportamento idêntico ao anterior.
+	var schedulerDone chan struct{}
 	runsScheduler := *role == "all" || *role == "scheduler"
 	switch {
 	case !runsScheduler:
@@ -836,12 +837,15 @@ func main() {
 		sched.EnableTickLock()
 		log.Printf("[scheduler] mode=external — no internal ticker; drive it via POST /api/scheduler/tick (+/scheduler/daily)")
 	default:
-		// E4 — fila assíncrona de eventos: só no modo daemon (internal). No modo
-		// external/serverless fica desligada de propósito — o processo pode ser
-		// congelado entre requests e eventos bufferizados em memória morreriam;
-		// lá o write síncrono é o correto.
-		sched.StartEventQueue()
-		go sched.Run(ctx)
+		// Antes de aceitar trabalho, validar a fila local e o recibo no banco.
+		if err := sched.StartEventQueue(); err != nil {
+			log.Fatalf("[scheduler] cannot open instance event queue: %v", err)
+		}
+		schedulerDone = make(chan struct{})
+		go func() {
+			defer close(schedulerDone)
+			sched.Run(ctx)
+		}()
 		log.Printf("[scheduler] mode=internal — ticker every %s", time.Duration(*tickMs)*time.Millisecond)
 	}
 
@@ -986,8 +990,12 @@ func main() {
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer shutdownCancel()
 	_ = srv.Shutdown(shutdownCtx)
-	// E4 — flush final da fila de eventos (e teto das goroutines de fundo):
-	// Stop() drena o canal e grava o resto antes de retornar.
+	// Primeiro terminar o tick e persistir seus eventos pendentes.
+	sched.BeginStop()
+	cancel()
+	if schedulerDone != nil {
+		<-schedulerDone
+	}
 	sched.Stop()
 }
 

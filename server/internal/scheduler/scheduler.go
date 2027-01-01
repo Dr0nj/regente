@@ -103,7 +103,8 @@ type Scheduler struct {
 
 	// E4 — fila assíncrona de eventos (nil = desligada, write síncrono).
 	// Ligada por StartEventQueue() no modo internal; ver eventqueue.go.
-	eventCh chan eventRec
+	eventMu sync.RWMutex
+	events  *eventQueue
 
 	// OL-1 — orçamento de sysout POR INSTANCE (best-effort, in-memory). O append
 	// de output (ver output.go) soma os bytes por instance e, ao cruzar o cap
@@ -249,13 +250,20 @@ func (s *Scheduler) spawnTracked(what string, fn func()) {
 	}()
 }
 
+// BeginStop libera produtores sob pressão antes de aguardar o fim do tick.
+// O evento que já está em trânsito ainda precisa ser persistido.
+func (s *Scheduler) BeginStop() {
+	s.stopOnce.Do(func() { close(s.quit) })
+}
+
 // Stop sinaliza as goroutines de fundo (dispatch/mock-finish/retry) a abortar e
 // espera as em voo terminarem. Idempotente. Usado no teardown dos testes (ANTES
 // do Close do DB) para garantir que nenhum write sobreviva ao RemoveAll do
 // t.TempDir(); também disponível para um shutdown gracioso do processo.
 func (s *Scheduler) Stop() {
-	s.stopOnce.Do(func() { close(s.quit) })
+	s.BeginStop()
 	s.wg.Wait()
+	s.stopEvents()
 }
 
 // === Bloco 2 setters (chamados em main após construir as engines) ===
@@ -610,7 +618,7 @@ func (s *Scheduler) dailySync() (sha string, err error) {
 }
 
 // emitEvent — registra um evento estruturado na trilha por instance.
-// Não falha o fluxo se a inserção falhar (best-effort).
+// Preserva a hora original inclusive em reenvios.
 //
 //	kind:   ordered | submitted | started | finished | timeout |
 //	        cancelled | held | released | force-ordered | set-ok
@@ -622,22 +630,7 @@ func (s *Scheduler) emitEvent(instanceID, kind, actor, message string) {
 	if instanceID == "" || kind == "" {
 		return
 	}
-	// E4 — com a fila ligada, o hot path só enfileira (send não-bloqueante);
-	// fila cheia degrada pro INSERT síncrono de sempre — nunca perde evento.
-	if ch := s.eventQueue(); ch != nil {
-		select {
-		case ch <- eventRec{instanceID, kind, actor, message, s.Now()}:
-			return
-		default: // cheia (eventQueueCap pendentes) — degrada
-		}
-	}
-	_, err := s.db.Exec(
-		`INSERT INTO instance_events(instance_id, kind, actor, message, ts) VALUES(?,?,?,?,?)`,
-		instanceID, kind, actor, message, s.Now(),
-	)
-	if err != nil {
-		log.Printf("[scheduler] emitEvent %s/%s: %v", instanceID, kind, err)
-	}
+	s.storeEvents([]eventRec{{instanceID, kind, actor, message, s.Now()}})
 }
 
 // EmitEvent — wrapper público para a API/handlers registrarem ações de operador.
@@ -1145,6 +1138,18 @@ func (s *Scheduler) tickOnce() error {
 	}
 	s.mu.Unlock()
 
+	var waits []eventRec
+	flushWaits := func() {
+		s.storeEvents(waits)
+		waits = waits[:0]
+	}
+	defer flushWaits()
+	recordWait := func(id string, b Blocker) {
+		waits = s.collectWait(waits, id, b)
+		if len(waits) >= eventBatchMax {
+			flushWaits()
+		}
+	}
 	budgetEnd := time.Now().Add(100 * time.Millisecond)
 	for i, r := range insts {
 		if s.incremental != nil {
@@ -1180,7 +1185,7 @@ func (s *Scheduler) tickOnce() error {
 			continue
 		}
 		if reason := integrityBlock(r); reason != "" {
-			s.maybeEmitWait(r.ID, Blocker{Kind: GateConfiguration, Detail: reason})
+			recordWait(r.ID, Blocker{Kind: GateConfiguration, Detail: reason})
 			continue
 		}
 		def, ok := defForInstance(r, defs)
@@ -1234,7 +1239,7 @@ func (s *Scheduler) tickOnce() error {
 			// primário como evento `wait`, só quando ele MUDA (dedup por instance).
 			// O estado NÃO muda (segue WAITING, sem broadcast); é o "por que demorou"
 			// virando história consultável, não só o estado presente do Explain.
-			s.maybeEmitWait(r.ID, blockers[0])
+			recordWait(r.ID, blockers[0])
 			continue
 		}
 		// Gates read-only passaram → reserva ATÔMICA do recurso (a única etapa com
