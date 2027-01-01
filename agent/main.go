@@ -631,16 +631,7 @@ func runScript(ctx context.Context, params map[string]interface{}, timeoutSec in
 		cmd.Dir = cwd
 	}
 	err := runProcess(runCtx, cmd)
-	code := 0
-	if err != nil {
-		if ee, ok := err.(*exec.ExitError); ok {
-			code = ee.ExitCode()
-		} else {
-			code = -1
-			buf.WriteString("\n" + err.Error())
-		}
-	}
-	return code, buf.String()
+	return processResult(runCtx, cmd, err, &buf)
 }
 
 // runCommand — executa um comando shell no OS do agent.
@@ -679,16 +670,24 @@ func runCommand(ctx context.Context, params map[string]interface{}, timeoutSec i
 		cmd.Dir = cwd
 	}
 	err := runProcess(runCtx, cmd)
-	code := 0
-	if err != nil {
-		if ee, ok := err.(*exec.ExitError); ok {
-			code = ee.ExitCode()
-		} else {
-			code = -1
-			buf.WriteString("\n" + err.Error())
-		}
+	return processResult(runCtx, cmd, err, &buf)
+}
+
+// A killed process may have committed an external change before being
+// interrupted. Keep its output in journal chunks, not in the audit reason.
+func processResult(ctx context.Context, cmd *exec.Cmd, err error, buf *bytes.Buffer) (int, string) {
+	if err == nil {
+		return 0, buf.String()
 	}
-	return code, buf.String()
+	ee, exited := err.(*exec.ExitError)
+	if cmd.Process != nil && journal.HasProcessRecorder(ctx) && (ctx.Err() != nil || !exited || ee.ExitCode() < 0) {
+		return journal.UnknownExitCode, "process interrupted after start; effect outcome unknown"
+	}
+	if exited {
+		return ee.ExitCode(), buf.String()
+	}
+	buf.WriteString("\n" + err.Error())
+	return -1, buf.String()
 }
 
 // runRESTContext — executa uma chamada HTTP.
@@ -740,14 +739,14 @@ func runRESTContext(ctx context.Context, params map[string]interface{}, timeoutS
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		if durable && ctx.Err() == nil {
+		if durable {
 			return journal.UnknownExitCode, "HTTP request ended without a receipt; external effect outcome unknown"
 		}
 		return -1, err.Error()
 	}
 	defer res.Body.Close()
 	raw, readErr := io.ReadAll(io.LimitReader(res.Body, 5<<20))
-	if readErr != nil && durable && ctx.Err() == nil {
+	if readErr != nil && durable {
 		return journal.UnknownExitCode, "HTTP response was incomplete; external effect outcome unknown"
 	}
 	code := 0

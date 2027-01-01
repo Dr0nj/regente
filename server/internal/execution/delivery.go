@@ -113,6 +113,11 @@ func (e *Engine) claimOne(id, agent string, now int64) (*Envelope, error) {
 			return nil, err
 		}
 	}
+	// Count both dispatch and cancellation, including each redelivery.
+	// A rollback must undo the increment together with the lease.
+	if _, err = tx.Exec(`UPDATE execution_delivery_total SET deliveries=deliveries+1 WHERE id=1`); err != nil {
+		return nil, err
+	}
 	if err = event(tx, exec, "delivered_"+kind, now); err != nil {
 		return nil, err
 	}

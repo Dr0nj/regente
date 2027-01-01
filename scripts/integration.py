@@ -721,7 +721,7 @@ def main():
                 env=env, timeout=300, name="web-events-race")
         command(["go", "build", "-o", str(RUN/"server"), "./server"], timeout=180, name="server-build")
         command(["go", "build", "-o", str(RUN/"agent"), "./agent"], timeout=180, name="agent-build")
-        command([sys.executable, "scripts/check-compatibility.py", "--server", str(RUN/"server"), "--agent", str(RUN/"agent"), "--schema", "37"], name="runtime-compatibility")
+        command([sys.executable, "scripts/check-compatibility.py", "--server", str(RUN/"server"), "--agent", str(RUN/"agent"), "--schema", "38"], name="runtime-compatibility")
         i14_audit_processes(env, dsn, tls_dir)
         durable_process_recovery(env, dsn)
         i11_ha_processes(env, dsn, nats_url)

@@ -29,3 +29,16 @@ func ActiveAttemptPredicate(alias string) string {
 func RetryWaitPredicate(alias string) string {
 	return alias + ".status='WAITING' AND COALESCE(" + alias + ".attempts,1)>1"
 }
+
+// Only Claim increments deliveries. Initialize from every outbox state,
+// including acknowledged messages, in the same transaction as the upgrade.
+func schemaV38() string {
+	return `CREATE INDEX instances_daily_status ON instances(order_date,status);
+CREATE INDEX execution_attempts_recent ON execution_attempts(created_at,execution_id);
+CREATE INDEX instance_events_eligible ON instance_events(instance_id,ts) WHERE kind='eligible';
+CREATE TABLE execution_delivery_total (
+ id INTEGER PRIMARY KEY CHECK(id=1), deliveries BIGINT NOT NULL CHECK(deliveries>=0)
+);
+INSERT INTO execution_delivery_total(id,deliveries)
+SELECT 1,COALESCE(SUM(deliveries),0) FROM execution_outbox;`
+}

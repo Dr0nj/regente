@@ -164,3 +164,38 @@ its event queue and any associated WAL and SHM files together, with
 ownership and permissions. Include these in the recovery set described
 above. An online single-database snapshot alone excludes the separate queue.
 Test restoration in isolation. Do not mix queue files from different snapshots.
+
+## Schema 38 and interrupted effects
+
+Stop new work and drain active jobs before maintenance. A protocol 2 agent
+stops polling on shutdown and allows up to three seconds for active jobs
+to finish before signalling cancellation. Keep the journal across restarts.
+Completed receipts can still be pending delivery. A command or script
+interrupted after process start, or a durable HTTP call interrupted before
+receipt, can have changed external state. An unresolved effect stays
+UNCERTAIN instead of triggering automatic retry. Explicit operator
+cancellation follows the existing cancellation protocol. Cancellation
+does not undo a change in an external service.
+
+Check the destination using a stable business operation ID before resolving
+uncertainty or authorizing a rerun. Where possible, persist that ID and
+the receipt atomically with the change in the destination. Recording a
+new attempt in the signed ledger alone cannot enforce this property.
+The upgrade does not reclassify previous results or pending receipts.
+
+Schema 38 indexes daily status, recent attempts and eligible events. It
+initializes the delivery count from all outbox rows, including acknowledged
+rows. Each successful claim updates that count in the same transaction.
+Allow disk space for index creation, temporary storage and the write-ahead
+log. Rehearse the migration on a restored copy with representative history.
+Run this reconciliation offline after migration and before reopening traffic.
+
+```sql
+SELECT deliveries, (SELECT COALESCE(SUM(deliveries),0) FROM execution_outbox) AS expected
+FROM execution_delivery_total WHERE id=1;
+```
+
+Expect exactly one row with equal totals. Preserve the outbox and stop
+the upgrade if they disagree. A schema 37 binary cannot reopen schema 38.
+Use a compatible build or a verified, consistent recovery set after
+reconciling any effects since the snapshot.

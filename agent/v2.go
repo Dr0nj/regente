@@ -159,6 +159,9 @@ func runAgentV2(base, token, id, caps, environment, path string, concurrency, pe
 	w := journal.NewWorker(j, t, func(ctx context.Context, e journal.Envelope, emit func(string)) (int, string) {
 		return execute(ctx, e, emit, false)
 	}, concurrency)
+	// Stop cancels polling immediately. Give in-flight work a short
+	// chance to persist a definitive receipt before interrupting it.
+	w.ShutdownGrace = 3 * time.Second
 	w.Resumable = store.resumable
 	w.Reconcile = func(ctx context.Context, e journal.Envelope, emit func(string)) (int, string) {
 		return execute(ctx, e, emit, true)

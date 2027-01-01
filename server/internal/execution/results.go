@@ -3,6 +3,7 @@ package execution
 import (
 	"database/sql"
 	"errors"
+	"github.com/Dr0nj/regente-server/internal/db"
 )
 
 // Resultado + terminalidade + evento + ACK da outbox são uma transação.
@@ -162,10 +163,13 @@ type Metrics struct {
 
 func (e *Engine) Metrics() (Metrics, error) {
 	var m Metrics
-	err := e.DB.QueryRow(`SELECT COALESCE(SUM(CASE WHEN state='pending' THEN 1 ELSE 0 END),0),COALESCE(SUM(CASE WHEN state='leased' THEN 1 ELSE 0 END),0),COALESCE(SUM(CASE WHEN state='paused' THEN 1 ELSE 0 END),0),COALESCE(SUM(deliveries),0) FROM execution_outbox`).Scan(&m.Pending, &m.Leased, &m.Paused, &m.Deliveries)
-	if err != nil {
-		return m, err
-	}
-	err = e.DB.QueryRow(`SELECT COUNT(*) FROM execution_attempts WHERE state='uncertain'`).Scan(&m.Uncertain)
+	// One snapshot for live queue depth and the historical delivery total.
+	// Reuse the exact partial-index predicate on SQLite.
+	err := e.DB.QueryRow(`SELECT
+        (SELECT COUNT(*) FROM execution_outbox WHERE state='pending'),
+        (SELECT COUNT(*) FROM execution_outbox WHERE state='leased'),
+        (SELECT COUNT(*) FROM execution_outbox WHERE state='paused'),
+        (SELECT COUNT(*) FROM execution_attempts a WHERE a.state='uncertain' AND `+db.ActiveAttemptPredicate("a")+`),
+        deliveries FROM execution_delivery_total WHERE id=1`).Scan(&m.Pending, &m.Leased, &m.Paused, &m.Uncertain, &m.Deliveries)
 	return m, err
 }

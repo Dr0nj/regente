@@ -69,7 +69,7 @@ func (s *server) capacityMetrics(w http.ResponseWriter) {
 	fmt.Fprintf(w, "regente_execution_agent_slots %d\nregente_execution_active_attempts %d\n", slots, active)
 	stages := map[string][]float64{"ready_to_planned": {}, "planned_to_accepted": {}, "accepted_to_started": {}, "started_to_finished": {}, "ready_to_started": {}}
 	cutoff := time.Now().Add(-time.Hour).UnixMilli()
-	rows, err := s.cfg.DB.Query("SELECT a.attempt,a.created_at,a.accepted_at,a.started_at,a.finished_at,(SELECT ev.message FROM instance_events ev WHERE ev.instance_id=r.instance_id AND ev.kind='eligible' ORDER BY ev.ts LIMIT 1) FROM execution_attempts a JOIN runtime_orders r ON r.order_id=a.order_id WHERE a.created_at>=? ORDER BY a.created_at DESC LIMIT 10000", cutoff)
+	rows, err := s.cfg.DB.Query("SELECT a.attempt,a.created_at,a.accepted_at,a.started_at,a.finished_at,(SELECT ev.message FROM instance_events ev WHERE ev.instance_id=r.instance_id AND ev.kind='eligible' ORDER BY ev.ts LIMIT 1) FROM execution_attempts a JOIN runtime_orders r ON r.order_id=a.order_id WHERE a.created_at>=? ORDER BY a.created_at DESC, a.execution_id DESC LIMIT 10000", cutoff)
 	if err != nil {
 		fmt.Fprintln(w, "regente_capacity_metrics_available 0")
 		return
