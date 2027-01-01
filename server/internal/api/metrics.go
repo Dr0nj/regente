@@ -121,13 +121,14 @@ func (s *server) metrics(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintln(w, "# TYPE regente_is_leader gauge")
 		fmt.Fprintf(w, "regente_is_leader %d\n", lead)
 
-		// E4 — profundidade da fila assíncrona de eventos (0 com fila vazia OU
-		// desligada; alerte se encostar na capacidade — o excedente degrada pra
-		// writes síncronos no hot path).
+		// As pendências só saem da métrica depois do recibo transacional.
 		depth, _ := s.cfg.Scheduler.EventQueueDepth()
 		fmt.Fprintln(w, "# HELP regente_event_queue_depth Instance events waiting for the batch flush (E4).")
 		fmt.Fprintln(w, "# TYPE regente_event_queue_depth gauge")
 		fmt.Fprintf(w, "regente_event_queue_depth %d\n", depth)
+		fmt.Fprintln(w, "# HELP regente_event_queue_retries_total Failed persistence or delivery attempts for queued instance events.")
+		fmt.Fprintln(w, "# TYPE regente_event_queue_retries_total counter")
+		fmt.Fprintf(w, "regente_event_queue_retries_total %d\n", s.cfg.Scheduler.EventQueueRetries())
 	}
 	if s.cfg.DB.AuditEnabled() {
 		var pending, dead int64

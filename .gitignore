@@ -17,6 +17,10 @@ __pycache__/
 *.db
 *.db-shm
 *.db-wal
+*.events
+*.events-shm
+*.events-wal
+*.events-journal
 /server/regente-state.db*
 /server/regente.db*
 /server/workspace/

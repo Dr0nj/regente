@@ -165,3 +165,10 @@ checkpoint, and only then remove the marker; the next start verifies the whole
 ledger and writes a new one.
 
 Schema 32 adds a signed ledger and durable export outbox. Back up the external signing key separately and verify restores against an independent collector checkpoint before admitting jobs. See [failure-resistant audit](failure-resistant-audit.md) for commands, permissions and retention limits.
+
+## SQLite timeline queue
+
+From schema 37, preserve the private `<database>.events` queue and its
+SQLite companion files in the same stopped recovery set as the main database.
+A database-only backup excludes undelivered timeline events.
+See [event recovery](upgrades.md#schema-37-and-instance-event-recovery).

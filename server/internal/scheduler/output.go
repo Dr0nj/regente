@@ -103,15 +103,21 @@ func (s *Scheduler) resetOutputBudget(instanceID string) {
 // que demorou" vira HISTÓRIA consultável (ordered → wait(cond) → wait(recurso)
 // → submitted → started …), não só o estado presente do Explain.
 func (s *Scheduler) maybeEmitWait(instanceID string, b Blocker) {
+	s.storeEvents(s.collectWait(nil, instanceID, b))
+}
+
+// Um tick pode detectar centenas de esperas. Agrupar mudanças de motivo
+// na mesma confirmação em disco em vez de um fsync por candidato.
+func (s *Scheduler) collectWait(batch []eventRec, instanceID string, b Blocker) []eventRec {
 	reason := string(b.Kind) + "|" + b.Detail
 	s.mu.Lock()
 	if s.waitReason[instanceID] == reason {
 		s.mu.Unlock()
-		return
+		return batch
 	}
 	s.waitReason[instanceID] = reason
 	s.mu.Unlock()
-	s.emitEvent(instanceID, "wait", "scheduler", b.Detail)
+	return append(batch, eventRec{instanceID, "wait", "scheduler", b.Detail, s.Now()})
 }
 
 // clearWaitReason esquece o último motivo de espera (a instance saiu do WAITING:
