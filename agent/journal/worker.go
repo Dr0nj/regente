@@ -12,6 +12,7 @@ type TransportError struct{ Err error }
 
 func (e *TransportError) Error() string { return e.Err.Error() }
 func (e *TransportError) Unwrap() error { return e.Err }
+
 // RejectedError: o server RESPONDEU e recusou este pedido (4xx que diz respeito
 // a UMA execução). É diferente de rede caída: o resto do journal continua
 // entregável e não pode ficar refém desta entrada.
@@ -58,11 +59,14 @@ type Worker struct {
 	Reconcile  Executor
 	Resumable  func(Entry) bool
 	Concurrent int
-	mu         sync.Mutex
-	active     map[string]context.CancelFunc
-	heartbeat  map[string]time.Time
-	wg         sync.WaitGroup
-	fatalErr   error
+	// ShutdownGrace separates admission from active effects. The owner must
+	// stop polling before Stop, which waits for all durable journal writes.
+	ShutdownGrace time.Duration
+	mu            sync.Mutex
+	active        map[string]context.CancelFunc
+	heartbeat     map[string]time.Time
+	wg            sync.WaitGroup
+	fatalErr      error
 }
 
 func NewWorker(j *Journal, t Transport, exec Executor, n int) *Worker {
@@ -275,6 +279,9 @@ func (w *Worker) launchWith(parent context.Context, e Entry, execute Executor) {
 		w.mu.Unlock()
 		return
 	}
+	if w.ShutdownGrace > 0 {
+		parent = context.WithoutCancel(parent)
+	}
 	ctx, cancel := context.WithCancel(parent)
 	w.active[e.Envelope.ExecutionID] = cancel
 	w.heartbeat[e.Envelope.ExecutionID] = time.Now()
@@ -329,9 +336,14 @@ func (w *Worker) launchWith(parent context.Context, e Entry, execute Executor) {
 			return err
 		})
 		code, out := execute(ctx, e.Envelope, emit)
-		if code == DeferredObservationExitCode && parent.Err() != nil {
+		if code == DeferredObservationExitCode && ctx.Err() != nil {
 			// Preserve running for an explicitly supported observer on restart.
 			return
+		}
+		// A local shutdown is not a negative receipt. An adapter may
+		// report -1 when its context is cancelled after starting work.
+		if code == -1 && ctx.Err() != nil {
+			code, out = UnknownExitCode, "executor interrupted without a receipt; effect outcome unknown"
 		}
 		if code == UnknownExitCode || code == RemoteUnknownExitCode {
 			latest, readErr := w.Journal.Entry(e.Envelope.ExecutionID)
@@ -456,10 +468,19 @@ func (w *Worker) Tick(ctx context.Context) error {
 	return rejected
 }
 func (w *Worker) Stop() {
+	if w.ShutdownGrace > 0 {
+		timer := time.AfterFunc(w.ShutdownGrace, w.cancelActive)
+		defer timer.Stop()
+	} else {
+		w.cancelActive()
+	}
+	w.wg.Wait()
+}
+
+func (w *Worker) cancelActive() {
 	w.mu.Lock()
 	for _, c := range w.active {
 		c()
 	}
 	w.mu.Unlock()
-	w.wg.Wait()
 }

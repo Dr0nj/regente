@@ -8,7 +8,23 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/Dr0nj/regente-server/internal/db"
 )
+
+// Probe eligible events in waiting-ID order before looking up runtime
+// orders. On SQLite pin the small outer set so that growing historical
+// event counts cannot turn this into a scan of all eligible events.
+func oldestEligibleQuery(d db.Dialect) string {
+	from := "instances i JOIN instance_events ev"
+	if d == db.SQLite {
+		from = "instances i INDEXED BY metrics_waiting CROSS JOIN instance_events ev INDEXED BY instance_events_eligible"
+	}
+	return `SELECT ev.message FROM ` + from + ` ON ev.instance_id=i.id AND ev.kind='eligible'
+        LEFT JOIN runtime_orders r ON r.instance_id=ev.instance_id
+        WHERE i.status='WAITING' AND r.instance_id IS NULL
+        ORDER BY ev.ts,ev.id LIMIT 1`
+}
 
 // Janela móvel de 1h, no máximo 10000 tentativas mais recentes. Quantis não são counters.
 func (s *server) capacityMetrics(w http.ResponseWriter) {
@@ -43,7 +59,7 @@ func (s *server) capacityMetrics(w http.ResponseWriter) {
 	// Idade antes do planejamento: tentativas incompletas não podem sumir do SLO.
 	var waitingReady string
 	waitingAge := 0.0
-	errReady := s.cfg.DB.QueryRow("SELECT ev.message FROM instance_events ev JOIN instances i ON i.id=ev.instance_id WHERE ev.kind='eligible' AND i.status='WAITING' AND NOT EXISTS(SELECT 1 FROM runtime_orders r WHERE r.instance_id=i.id) ORDER BY ev.ts LIMIT 1").Scan(&waitingReady)
+	errReady := s.cfg.DB.QueryRow(oldestEligibleQuery(s.cfg.DB.Dialect())).Scan(&waitingReady)
 	if errReady != nil && errReady != sql.ErrNoRows {
 		fmt.Fprintln(w, "regente_capacity_metrics_available 0")
 		return
@@ -69,7 +85,7 @@ func (s *server) capacityMetrics(w http.ResponseWriter) {
 	fmt.Fprintf(w, "regente_execution_agent_slots %d\nregente_execution_active_attempts %d\n", slots, active)
 	stages := map[string][]float64{"ready_to_planned": {}, "planned_to_accepted": {}, "accepted_to_started": {}, "started_to_finished": {}, "ready_to_started": {}}
 	cutoff := time.Now().Add(-time.Hour).UnixMilli()
-	rows, err := s.cfg.DB.Query("SELECT a.attempt,a.created_at,a.accepted_at,a.started_at,a.finished_at,(SELECT ev.message FROM instance_events ev WHERE ev.instance_id=r.instance_id AND ev.kind='eligible' ORDER BY ev.ts LIMIT 1) FROM execution_attempts a JOIN runtime_orders r ON r.order_id=a.order_id WHERE a.created_at>=? ORDER BY a.created_at DESC LIMIT 10000", cutoff)
+	rows, err := s.cfg.DB.Query("SELECT a.attempt,a.created_at,a.accepted_at,a.started_at,a.finished_at,(SELECT ev.message FROM instance_events ev WHERE ev.instance_id=r.instance_id AND ev.kind='eligible' ORDER BY ev.ts LIMIT 1) FROM execution_attempts a JOIN runtime_orders r ON r.order_id=a.order_id WHERE a.created_at>=? ORDER BY a.created_at DESC, a.execution_id DESC LIMIT 10000", cutoff)
 	if err != nil {
 		fmt.Fprintln(w, "regente_capacity_metrics_available 0")
 		return
