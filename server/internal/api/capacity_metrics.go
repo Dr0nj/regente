@@ -8,7 +8,23 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/Dr0nj/regente-server/internal/db"
 )
+
+// Probe eligible events in waiting-ID order before looking up runtime
+// orders. On SQLite pin the small outer set so that growing historical
+// event counts cannot turn this into a scan of all eligible events.
+func oldestEligibleQuery(d db.Dialect) string {
+	from := "instances i JOIN instance_events ev"
+	if d == db.SQLite {
+		from = "instances i INDEXED BY metrics_waiting CROSS JOIN instance_events ev INDEXED BY instance_events_eligible"
+	}
+	return `SELECT ev.message FROM ` + from + ` ON ev.instance_id=i.id AND ev.kind='eligible'
+        LEFT JOIN runtime_orders r ON r.instance_id=ev.instance_id
+        WHERE i.status='WAITING' AND r.instance_id IS NULL
+        ORDER BY ev.ts,ev.id LIMIT 1`
+}
 
 // Janela móvel de 1h, no máximo 10000 tentativas mais recentes. Quantis não são counters.
 func (s *server) capacityMetrics(w http.ResponseWriter) {
@@ -43,7 +59,7 @@ func (s *server) capacityMetrics(w http.ResponseWriter) {
 	// Idade antes do planejamento: tentativas incompletas não podem sumir do SLO.
 	var waitingReady string
 	waitingAge := 0.0
-	errReady := s.cfg.DB.QueryRow("SELECT ev.message FROM instance_events ev JOIN instances i ON i.id=ev.instance_id WHERE ev.kind='eligible' AND i.status='WAITING' AND NOT EXISTS(SELECT 1 FROM runtime_orders r WHERE r.instance_id=i.id) ORDER BY ev.ts LIMIT 1").Scan(&waitingReady)
+	errReady := s.cfg.DB.QueryRow(oldestEligibleQuery(s.cfg.DB.Dialect())).Scan(&waitingReady)
 	if errReady != nil && errReady != sql.ErrNoRows {
 		fmt.Fprintln(w, "regente_capacity_metrics_available 0")
 		return

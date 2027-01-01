@@ -67,3 +67,28 @@ func TestI16CapacityMetrics(t *testing.T) {
 	}
 
 }
+
+func TestEligibilityMetricsProbeOnlyWaitingIDs(t *testing.T) {
+	d := newTestDB(t)
+	defer d.Close()
+	rows, err := d.Query("EXPLAIN QUERY PLAN " + oldestEligibleQuery(db.SQLite))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, details int
+		var step string
+		if err = rows.Scan(&id, &parent, &details, &step); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, step)
+	}
+	if err = rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(plan) < 3 || !strings.Contains(plan[0], "metrics_waiting") || !strings.Contains(plan[1], "SEARCH ev") || !strings.Contains(plan[1], "instance_events_eligible") || !strings.Contains(plan[2], "SEARCH r") {
+		t.Fatal(plan)
+	}
+}

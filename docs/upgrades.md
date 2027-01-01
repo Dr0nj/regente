@@ -183,7 +183,7 @@ the receipt atomically with the change in the destination. Recording a
 new attempt in the signed ledger alone cannot enforce this property.
 The upgrade does not reclassify previous results or pending receipts.
 
-Schema 38 indexes daily status, recent attempts and eligible events. It
+Schema 38 indexes daily status, waiting IDs, recent attempts and eligible events. It
 initializes the delivery count from all outbox rows, including acknowledged
 rows. Each successful claim updates that count in the same transaction.
 Allow disk space for index creation, temporary storage and the write-ahead

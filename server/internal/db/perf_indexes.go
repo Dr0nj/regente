@@ -34,6 +34,7 @@ func RetryWaitPredicate(alias string) string {
 // including acknowledged messages, in the same transaction as the upgrade.
 func schemaV38() string {
 	return `CREATE INDEX instances_daily_status ON instances(order_date,status);
+CREATE INDEX metrics_waiting ON instances(id) WHERE status='WAITING';
 CREATE INDEX execution_attempts_recent ON execution_attempts(created_at,execution_id);
 CREATE INDEX instance_events_eligible ON instance_events(instance_id,ts) WHERE kind='eligible';
 CREATE TABLE execution_delivery_total (
