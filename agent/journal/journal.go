@@ -195,6 +195,20 @@ func Open(path, agent string) (j *Journal, err error) {
 	if _, err = d.Exec("CREATE INDEX IF NOT EXISTS journal_pending_idx ON journal_entries(execution_id) WHERE state!='acked'"); err != nil {
 		return nil, err
 	}
+	// Extensão aditiva. O agente anterior usa colunas nomeadas e continua
+	// podendo abrir o diário. Um lote interrompido nunca deixa marca parcial.
+	var hasMarker int
+	if err = d.QueryRow("SELECT COUNT(*) FROM pragma_table_info('journal_entries') WHERE name='compacted'").Scan(&hasMarker); err != nil {
+		return nil, err
+	}
+	if hasMarker == 0 {
+		if _, err = d.Exec("ALTER TABLE journal_entries ADD COLUMN compacted INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return nil, err
+		}
+	}
+	if _, err = d.Exec("CREATE INDEX IF NOT EXISTS journal_retention_idx ON journal_entries(acked_at,execution_id) WHERE state='acked' AND compacted=0"); err != nil {
+		return nil, err
+	}
 	// O lock de arquivo prova que o worker anterior terminou; não prova que seus efeitos/filhos pararam.
 	if _, err = d.Exec("UPDATE journal_entries SET state='uncertain',reason='worker restarted with an unresolved effect' WHERE state IN ('starting','running')"); err != nil {
 		return nil, err
@@ -301,8 +315,8 @@ func (j *Journal) PendingCount() (int, error) {
 	return n, err
 }
 
-func (j *Journal) Pending() ([]Entry, error) {
-	rows, err := j.DB.Query("SELECT execution_id FROM journal_entries WHERE state!='acked' ORDER BY execution_id LIMIT 1001")
+func (j *Journal) pendingIDs() ([]string, error) {
+	rows, err := j.DB.Query("SELECT execution_id FROM journal_entries WHERE state!='acked' ORDER BY CASE state WHEN 'uncertain' THEN 2 WHEN 'accepted' THEN 1 WHEN 'starting' THEN 1 ELSE 0 END,execution_id LIMIT 1001")
 	if err != nil {
 		return nil, err
 	}
@@ -317,6 +331,13 @@ func (j *Journal) Pending() ([]Entry, error) {
 	}
 	err = rows.Err()
 	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+func (j *Journal) Pending() ([]Entry, error) {
+	ids, err := j.pendingIDs()
 	if err != nil {
 		return nil, err
 	}
@@ -453,20 +474,38 @@ func (j *Journal) Ack(id string) error {
 	return err
 }
 
-// Compact remove conteúdo confirmado após retenção, mantendo tombstone para dedup indefinida.
+// Compact conclui a manutenção offline em lotes. O worker intercala um lote
+// com cada passagem de recibos para não monopolizar a conexão do diário.
 func (j *Journal) Compact(before time.Time) error {
+	for {
+		more, err := j.CompactBatch(before)
+		if err != nil || !more {
+			return err
+		}
+	}
+}
+
+const retentionBatch = 256
+
+func (j *Journal) CompactBatch(before time.Time) (bool, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	tx, err := j.DB.Begin()
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec("DELETE FROM journal_chunks WHERE execution_id IN (SELECT execution_id FROM journal_entries WHERE state='acked' AND acked_at<?)", before.UnixMilli()); err != nil {
-		return err
+	const batch = `SELECT execution_id FROM journal_entries WHERE state='acked' AND compacted=0 AND acked_at<? ORDER BY acked_at,execution_id LIMIT ?`
+	if _, err = tx.Exec("DELETE FROM journal_chunks WHERE execution_id IN ("+batch+")", before.UnixMilli(), retentionBatch); err != nil {
+		return false, err
 	}
-	if _, err = tx.Exec("UPDATE journal_entries SET output='',envelope=json_remove(envelope,'$.definition') WHERE state='acked' AND acked_at<?", before.UnixMilli()); err != nil {
-		return err
+	r, err := tx.Exec("UPDATE journal_entries SET output='',envelope=json_remove(envelope,'$.definition'),compacted=1 WHERE execution_id IN ("+batch+")", before.UnixMilli(), retentionBatch)
+	if err != nil {
+		return false, err
 	}
-	return tx.Commit()
+	n, err := r.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n == retentionBatch, tx.Commit()
 }

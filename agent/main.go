@@ -737,8 +737,16 @@ func runRESTContext(ctx context.Context, params map[string]interface{}, timeoutS
 			return -1, "HTTP destination denied by execution policy"
 		}
 	}
+	transport := &pressureTransport{pool: restPressure, base: client.Transport}
+	if transport.base == nil {
+		transport.base = http.DefaultTransport
+	}
+	client.Transport = transport
 	res, err := client.Do(req)
 	if err != nil {
+		if !transport.sent {
+			return -2, "HTTP request not dispatched: destination busy or deadline exceeded"
+		}
 		if durable {
 			return journal.UnknownExitCode, "HTTP request ended without a receipt; external effect outcome unknown"
 		}

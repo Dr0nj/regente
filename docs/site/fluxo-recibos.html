@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Escrita, recibos e limites por destino · Regente Docs</title>
+<style>
+:root{--bg:#0b0f0d;--panel:#111613;--border:#1f2a24;--text:#d7e2dc;--muted:#8aa096;--accent:#11c76f;--code:#0f1512}
+*{box-sizing:border-box}
+body{margin:0;display:flex;min-height:100vh;background:var(--bg);color:var(--text);
+  font:15px/1.65 -apple-system,"Segoe UI",Roboto,Ubuntu,sans-serif}
+nav.side{position:sticky;top:0;align-self:flex-start;height:100vh;overflow-y:auto;flex:0 0 240px;
+  padding:20px 14px;border-right:1px solid var(--border);background:var(--panel)}
+nav.side .brand{font-weight:700;font-size:16px;margin-bottom:14px}
+nav.side .brand span{color:var(--muted);font-weight:400;font-size:12px}
+nav.side a{display:block;padding:6px 10px;margin:2px 0;border-radius:6px;color:var(--muted);
+  text-decoration:none;font-size:13px}
+nav.side a:hover{color:var(--text);background:rgba(17,199,111,.08)}
+nav.side a.active{color:var(--accent);background:rgba(17,199,111,.12);font-weight:600}
+main{flex:1;min-width:0;padding:32px 40px}
+article{max-width:880px;margin:0 auto}
+h1,h2,h3,h4{line-height:1.3;scroll-margin-top:16px}
+h1{font-size:28px;border-bottom:1px solid var(--border);padding-bottom:8px}
+h2{font-size:21px;margin-top:36px;border-bottom:1px solid var(--border);padding-bottom:6px}
+h3{font-size:17px;margin-top:28px}
+a{color:var(--accent)}
+code{background:var(--code);border:1px solid var(--border);border-radius:4px;padding:1px 5px;
+  font:12.5px/1.5 ui-monospace,Consolas,monospace}
+pre{background:var(--code);border:1px solid var(--border);border-radius:8px;padding:14px;overflow-x:auto}
+pre code{background:none;border:none;padding:0}
+table{border-collapse:collapse;width:100%;display:block;overflow-x:auto;font-size:13.5px}
+th,td{border:1px solid var(--border);padding:7px 10px;text-align:left;vertical-align:top}
+th{background:var(--panel)}
+blockquote{margin:0;padding:8px 16px;border-left:3px solid var(--accent);background:var(--panel);
+  border-radius:0 6px 6px 0;color:var(--muted)}
+img{max-width:100%}
+hr{border:none;border-top:1px solid var(--border);margin:28px 0}
+footer{max-width:880px;margin:48px auto 0;padding-top:14px;border-top:1px solid var(--border);
+  color:var(--muted);font-size:12px}
+@media (max-width:760px){body{flex-direction:column}nav.side{position:static;height:auto;flex:none;
+  width:100%;border-right:none;border-bottom:1px solid var(--border)}main{padding:20px 16px}}
+</style>
+</head>
+<body>
+<nav class="side">
+<div class="brand">🎼 Regente <span>docs</span></div>
+<a href="index.html">Regente</a>
+<a href="server.html">regente-server</a>
+<a href="agent.html">regente-agent</a>
+<a href="app.html">Regente — Web (frontend)</a>
+<a href="deploy.html">Deploy — portable serverless</a>
+<a href="api.html">API reference</a>
+<a href="operations.html">⚙️ Running in production — enterprise readiness</a>
+<a href="conditions-events.html">Conditions — behaviour specification (SINGLE SOURCE OF TRUTH)</a>
+<a href="dr-backup.html">DR: database, unpublished drafts and configuration</a>
+<a href="slos.html">Control plane SLO objectives — regente-server</a>
+<a href="mcp.html">🤖 Regente MCP — the agent-native layer</a>
+<a href="architecture-future.html">Future architecture — serverless, portable, no lock-in</a>
+<a href="case-study.en.html">Case study — Regente: an enterprise-class, Git-native job orchestrator, from scratch</a>
+<a href="adr-i03-auth.html">I03: selectable authentication and browser sessions</a>
+<a href="adr-i08-attempts.html">ADR: Durable attempt contract in the I08 laboratory</a>
+<a href="adr-i09-agent-journal.html">Durable agent journal</a>
+<a href="agent-authentication.html">Agent authentication and upgrades</a>
+<a href="agent-identity.html">Agent identity and credential lifecycle</a>
+<a href="authenticated-releases.html">Authenticated releases</a>
+<a href="authentication.html">Authentication: local, hybrid or SSO</a>
+<a href="business-time.html">Business time</a>
+<a href="canvas-navigation.html">Canvas navigation and status</a>
+<a href="capacity.html">Capacity and progress</a>
+<a href="capacity-guarantees.html">Capacity evidence and guarantee limits</a>
+<a href="daily-recovery.html">Daily recovery</a>
+<a href="durable-execution.html">Durable execution and recovery</a>
+<a href="enterprise-compatibility.html">Enterprise compatibility contracts</a>
+<a href="execution-security.html">Execution security</a>
+<a href="failure-resistant-audit.html">Failure-resistant audit</a>
+<a href="fluxo-recibos.html" class="active">Escrita, recibos e limites por destino</a>
+<a href="frontend-performance.html">Frontend loading measurement</a>
+<a href="ha-resources.html">Shared resources and scheduler leadership</a>
+<a href="integration-baseline.html">Integration baseline and migration runbook</a>
+<a href="operational-recovery-pilot.html">Operational recovery and controlled pilot</a>
+<a href="performance-recovery.html">Performance and recovery operations</a>
+<a href="production-profile.html">Production profile</a>
+<a href="safe-bootstrap.html">Safe first startup</a>
+<a href="shared-drafts.html">Shared Design drafts</a>
+<a href="upgrades.html">Upgrade and recovery compatibility</a>
+<a href="verification.html">Verification profiles</a>
+<a href="web-events.html">Web event authorization</a>
+</nav>
+<main>
+<article>
+<h1 id="escrita-recibos-e-limites-por-destino">Escrita, recibos e limites por destino</h1>
+<h2 id="servidor">Servidor</h2>
+<p>Em SQLite com auditoria ativa, cada configuração de auditoria compartilha uma vaga de escrita entre as identidades do processo. A espera acontece antes de ocupar uma conexão e admite cancelamento. Ao atingir cinco segundos na fila, a escrita é recusada. O bloqueio do banco continua necessário para outros processos. O tempo gasto no banco pode acrescentar espera ao tempo da fila. PostgreSQL conserva o bloqueio transacional existente.</p>
+<p>O servidor confirma a repetição de uma incerteza por uma consulta única quando a tentativa continua incerta, há evento correspondente e protocolo, agente, execução e geração conferem com a ordem atual. Esse recibo nunca permite iniciar uma execução. Os demais casos seguem o fluxo transacional. Um resultado tardio ainda exige identidade e geração válidas. Um resultado repetido precisa coincidir com o checksum persistido.</p>
+<p>No endpoint protegido de métricas, acompanhe o histograma <code>regente_perf_stage_seconds</code> por etapa e os contadores abaixo. Os tempos são medidos no servidor.</p>
+<table>
+<thead>
+<tr>
+<th>Série ou etapa</th>
+<th>O que mede</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>sqlite_writer_wait</code></td>
+<td>Espera pela vaga de escrita, inclusive cancelamentos</td>
+</tr>
+<tr>
+<td><code>sqlite_writer_hold</code></td>
+<td>Tempo de ocupação da vaga, incluindo o acesso ao banco</td>
+</tr>
+<tr>
+<td><code>execution_ack</code> e <code>execution_result</code></td>
+<td>Duração do processamento de fases e resultados</td>
+</tr>
+<tr>
+<td><code>regente_sqlite_writer_timeouts_total</code></td>
+<td>Limite de espera na fila local atingido</td>
+</tr>
+<tr>
+<td><code>regente_execution_uncertain_replays_total</code></td>
+<td>Recibos de incerteza confirmados pela consulta única</td>
+</tr>
+<tr>
+<td><code>regente_execution_late_results_total</code></td>
+<td>Resultados novos gravados após o vencimento da concessão ou em estado incerto</td>
+</tr>
+<tr>
+<td><code>regente_execution_result_duplicates_total</code></td>
+<td>Repetições com o mesmo checksum</td>
+</tr>
+</tbody>
+</table>
+<p>Correlacione atrasos com a idade da fila, pendências de auditoria e mensagens de bloqueio do SQLite. A fila local não mede bloqueios externos diretamente.</p>
+<h2 id="agente">Agente</h2>
+<p>O agente lê os identificadores pendentes antes de carregar cada entrada atualizada. Resultados, cancelamentos e renovações têm prioridade sobre novas partidas e incertezas antigas. O ciclo continua intercalando a consulta de novas entregas e controles.</p>
+<p>Após sete dias da confirmação, cada passagem de manutenção processa até 256 entradas. A remoção dos blocos de saída, a redução do conteúdo e a marca de manutenção pertencem à mesma transação. Permanecem a identidade e a impressão digital usadas na deduplicação. A primeira abertura acrescenta a coluna <code>compacted</code> e um índice parcial. Entradas antigas confirmadas passam uma vez pelo novo fluxo, inclusive as já reduzidas pela versão anterior. O diário permanece na versão 1. A validação de integridade e a conferência de todos os envelopes continuam na abertura.</p>
+<h3 id="http-e-rest">HTTP e REST</h3>
+<p>Cada agente limita a quatro requisições simultâneas por origem (protocolo, host e porta). O limite inclui a leitura do corpo. Ao receber 429, o agente aplica <code>Retry-After</code> em segundos ou data HTTP, com intervalo entre um segundo e uma hora. O padrão é um segundo. A espera consome o prazo do job. A pausa fica em memória e termina se o agente reiniciar. O limite de origens simultâneas ou em pausa é 4.096.</p>
+<p>O transporte devolve o 429 ao executor sem criar uma nova tentativa. Continuam valendo <code>expectStatus</code> e as regras configuradas de repetição do job. Configure repetições somente quando o destino suportar idempotência ou o efeito puder ser reconciliado. Prazo esgotado antes do envio resulta em código -2. Depois de um possível envio, inclusive em redirecionamentos, a ausência de confirmação de um efeito durável conserva a incerteza.</p>
+<h2 id="validao-operacional">Validação operacional</h2>
+<p>Antes de atualizar, preserve o banco, a fila de eventos, o diário, o coletor e as chaves no mesmo corte recuperável. Confira a cadeia e os recibos após a retomada. Um teste com um milhão de linhas mede o tamanho do histórico. Para declarar uma taxa diária, valide também os picos, a recuperação de falhas e a execução contínua no ambiente de destino.</p>
+</article>
+<footer>Generated by <code>regente docsite</code> — docs-as-code: edit the markdown in the repo, not this HTML.</footer>
+</main>
+</body>
+</html>

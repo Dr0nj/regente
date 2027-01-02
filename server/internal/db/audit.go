@@ -54,6 +54,7 @@ type AuditRecord struct {
 	Signature string `json:"signature"`
 }
 type auditConfig struct {
+	writer   chan struct{}
 	key      ed25519.PrivateKey
 	capacity int64
 }
@@ -172,6 +173,9 @@ func (d *DB) prepareAudit(path string, capacity int64) error {
 		return err
 	}
 	d.audit = &auditConfig{key: private, capacity: capacity}
+	if d.dialect == SQLite {
+		d.audit.writer = make(chan struct{}, 1)
+	}
 	return nil
 }
 
@@ -409,9 +413,10 @@ func (d *DB) AuditObservation(event, outcome string) error {
 	if err = tx.appendAudit(AuditPayload{Identity: d.identity, Event: event, Outcome: outcome}); err != nil {
 		return err
 	}
-	return tx.Tx.Commit()
+	return tx.Commit()
 }
 func (t *Tx) Commit() error {
+	defer t.releaseWriter()
 	if t.audit != nil && len(t.changes) > 0 {
 		mutations := make([]Mutation, 0, len(t.changes))
 		keys := make([]string, 0, len(t.changes))

@@ -4,11 +4,13 @@ import (
 	"database/sql"
 	"errors"
 	"github.com/Dr0nj/regente-server/internal/db"
+	"github.com/Dr0nj/regente-server/internal/telemetry"
 )
 
 // Resultado + terminalidade + evento + ACK da outbox são uma transação.
 // I10: efeitos de negócio locais e suas intenções fazem parte do mesmo commit.
 func (e *Engine) Complete(r Result) (Receipt, error) {
+	defer telemetry.Measure(telemetry.ExecutionResult)()
 	if len(r.Output) > MaxOutputBytes {
 		return Receipt{}, ErrOutputLimit
 	}
@@ -29,6 +31,7 @@ func (e *Engine) Complete(r Result) (Receipt, error) {
 		if sum != a.resultHash {
 			return Receipt{}, ErrConflict
 		}
+		telemetry.Count(telemetry.ResultDuplicate, 1)
 		return receipt(a.ExecutionID, true), nil
 	}
 	if !current(o, a) || a.AcceptedAt == 0 || a.StartedAt == 0 || terminal(a.State) {
@@ -56,6 +59,7 @@ func (e *Engine) Complete(r Result) (Receipt, error) {
 	if _, err = tx.Exec(`UPDATE execution_outbox SET state='acked',lease_until=0 WHERE execution_id=?`, a.ExecutionID); err != nil {
 		return Receipt{}, err
 	}
+	late := a.State == "uncertain" || (a.LeaseUntil > 0 && now > a.LeaseUntil)
 	a.State = state
 	a.FinishedAt = now
 	a.LastContact = now
@@ -70,6 +74,9 @@ func (e *Engine) Complete(r Result) (Receipt, error) {
 	}
 	if err = tx.Commit(); err != nil {
 		return Receipt{}, err
+	}
+	if late {
+		telemetry.Count(telemetry.LateResult, 1)
 	}
 	e.notify(a.ExecutionID)
 	return receipt(a.ExecutionID, false), nil
