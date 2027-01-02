@@ -124,12 +124,7 @@ func (c *candidateIndex) remove(id string) {
 	}
 	delete(c.tracked, id)
 }
-func (c *candidateIndex) observe(s *Scheduler, r instRow, defs map[string]domain.JobDefinition, condIdx CondIndex, now time.Time) {
-	def, ok := defForInstance(r, defs)
-	var blockers []Blocker
-	if ok && r.Status == "WAITING" {
-		blockers = s.gateInstance(r, def, condIdx, now, true)
-	}
+func (c *candidateIndex) observe(s *Scheduler, r instRow, def domain.JobDefinition, ok bool, blockers []Blocker, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.evaluated++

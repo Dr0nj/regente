@@ -67,10 +67,11 @@ type Worker struct {
 	heartbeat     map[string]time.Time
 	wg            sync.WaitGroup
 	fatalErr      error
+	completed     chan struct{}
 }
 
 func NewWorker(j *Journal, t Transport, exec Executor, n int) *Worker {
-	return &Worker{Journal: j, Transport: t, Execute: exec, Concurrent: n, active: map[string]context.CancelFunc{}, heartbeat: map[string]time.Time{}}
+	return &Worker{completed: make(chan struct{}, 1), Journal: j, Transport: t, Execute: exec, Concurrent: n, active: map[string]context.CancelFunc{}, heartbeat: map[string]time.Time{}}
 }
 func (w *Worker) identity(e Entry) Identity {
 	return Identity{2, e.Envelope.ExecutionID, e.Envelope.Fence}
@@ -290,7 +291,15 @@ func (w *Worker) launchWith(parent context.Context, e Entry, execute Executor) {
 	go func() {
 		defer w.wg.Done()
 		defer cancel()
-		defer func() { w.mu.Lock(); delete(w.active, e.Envelope.ExecutionID); w.mu.Unlock() }()
+		defer func() {
+			w.mu.Lock()
+			delete(w.active, e.Envelope.ExecutionID)
+			w.mu.Unlock()
+			select {
+			case w.completed <- struct{}{}:
+			default:
+			}
+		}()
 		defer func() {
 			if r := recover(); r != nil {
 				if err := w.Journal.Uncertain(e.Envelope.ExecutionID, "executor panicked; effect outcome unknown"); err != nil {
@@ -467,6 +476,11 @@ func (w *Worker) Tick(ctx context.Context) error {
 
 	return rejected
 }
+
+// Completed coalesces executor exits. Only a hint to run the regular
+// journal loop sooner. Lost or redundant notifications never lose results.
+func (w *Worker) Completed() <-chan struct{} { return w.completed }
+
 func (w *Worker) Stop() {
 	if w.ShutdownGrace > 0 {
 		timer := time.AfterFunc(w.ShutdownGrace, w.cancelActive)

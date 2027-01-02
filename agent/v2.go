@@ -192,10 +192,31 @@ func runAgentV2(base, token, id, caps, environment, path string, concurrency, pe
 				return fmt.Errorf("durable worker stopped; preserve journal: %w", err)
 			}
 		}
+		// Keep the usual backoff on errors. Only a successful pass may
+		// accelerate the next receipt flush. No concurrent Tick or new protocol.
+		var done <-chan struct{}
+		if err == nil {
+			done = w.Completed()
+		}
+		waitForPoll(ctx, done)
+	}
+}
+
+func waitForPoll(ctx context.Context, done <-chan struct{}) {
+	// A burst of short jobs must not generate one poll per completion.
+	const minimum = 200 * time.Millisecond
+	started := time.Now()
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(time.Second):
+		return
+	case <-done:
+	}
+	if left := minimum - time.Since(started); left > 0 {
 		select {
 		case <-ctx.Done():
-			return nil
-		case <-time.After(time.Second):
+		case <-time.After(left):
 		}
 	}
 }

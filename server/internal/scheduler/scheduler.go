@@ -43,6 +43,7 @@ type Scheduler struct {
 	RuntimePolicy                       runtimeprofile.Config
 	durable                             *execution.Engine
 	internalAgentID                     string
+	lastRoutedAgent                     string // protected by mu
 	store                               *storage.FileStore
 	db                                  *db.DB
 	hub                                 Bus
@@ -1160,7 +1161,21 @@ func (s *Scheduler) tickOnce() error {
 				break
 			}
 			r = s.prepareCandidate(r, defs)
-			s.incremental.observe(s, r, defs, condIdx, now)
+		}
+		var chosen string
+		var blockers []Blocker
+		var def domain.JobDefinition
+		var ok bool
+		if r.Status == string(domain.StatusWaiting) && (s.incremental != nil || !now.Before(r.ScheduledAt)) {
+			def, ok = defForInstance(r, defs)
+			// Reuse this evaluation only for this candidate. Run Now bypasses
+			// conditions and checks availability separately after confirmation.
+			if ok && (s.incremental != nil || !r.Forced || r.ForceMode == ForceModeOrder) {
+				blockers = s.evaluateGates(r, def, condIdx, now, true, &chosen)
+			}
+		}
+		if s.incremental != nil {
+			s.incremental.observe(s, r, def, ok, blockers, now)
 		}
 		// Watchdog: RUNNING parado por muito tempo vira NOTOK (timeout). Um job
 		// carregado na virada da daily (carried_at) re-arma o relógio: mede-se a
@@ -1188,7 +1203,7 @@ func (s *Scheduler) tickOnce() error {
 			recordWait(r.ID, Blocker{Kind: GateConfiguration, Detail: reason})
 			continue
 		}
-		def, ok := defForInstance(r, defs)
+
 		if !ok {
 			continue
 		}
@@ -1211,11 +1226,11 @@ func (s *Scheduler) tickOnce() error {
 			if err := s.observeEligible(r.ID); err != nil {
 				return err
 			}
-			if !s.agentAvailable(def) {
+			if chosen == "" && !s.agentAvailable(def, &chosen) {
 				s.maybeEmitNoAgent(r.ID, def)
 				continue
 			}
-			s.startInstance(r.ID, def)
+			s.startInstanceOn(r.ID, def, chosen)
 			continue
 		}
 		// Gating pela FONTE ÚNICA (gateInstance) — o MESMO avaliador que o Explain
@@ -1228,7 +1243,7 @@ func (s *Scheduler) tickOnce() error {
 		// condição (ou um set manual no painel) e o tick despacha o sucessor
 		// sozinho. Quem nunca ficar elegível morre na virada da daily
 		// (WAITING-nunca-rodou não carrega), como no Control-M.
-		blockers := s.gateInstance(r, def, condIdx, now, true)
+
 		if len(blockers) == 0 || blockers[0].Kind == GateAgent || blockers[0].Kind == GateResource {
 			if err := s.observeEligible(r.ID); err != nil {
 				return err
@@ -1249,7 +1264,7 @@ func (s *Scheduler) tickOnce() error {
 				continue
 			}
 		}
-		s.startInstance(r.ID, def)
+		s.startInstanceOn(r.ID, def, chosen)
 	}
 
 	// F19 — SLA evaluation per tick
@@ -1277,9 +1292,12 @@ func (s *Scheduler) tickOnce() error {
 // agentAvailable — há agente AGORA pra este job? SSH é agentless (roda no
 // próprio server) e DemoMode dispensa (mock-finish). Checado ANTES do claim.
 // ADV-2: def.Environment roteia — só conta agente do mesmo env (ou coringa).
-func (s *Scheduler) agentAvailable(def domain.JobDefinition) bool {
+func (s *Scheduler) agentAvailable(def domain.JobDefinition, selected *string) bool {
 	if s.durable != nil {
-		_, err := s.durableAgent(def)
+		agent, err := s.durableAgent(def)
+		if selected != nil {
+			*selected = agent
+		}
 		return err == nil
 	}
 	if s.RuntimePolicy.ExecutionError(def) != "" {
@@ -1318,6 +1336,9 @@ func (s *Scheduler) maybeEmitNoAgent(id string, def domain.JobDefinition) {
 }
 
 func (s *Scheduler) startInstance(id string, def domain.JobDefinition) {
+	s.startInstanceOn(id, def, "")
+}
+func (s *Scheduler) startInstanceOn(id string, def domain.JobDefinition, agent string) {
 	if r, err := s.orderIntegrity(id); err != nil || integrityBlock(r) != "" {
 		return
 	}
@@ -1325,7 +1346,7 @@ func (s *Scheduler) startInstance(id string, def domain.JobDefinition) {
 		return
 	}
 	if s.durable != nil || s.RuntimePolicy.Durable() {
-		s.startDurable(id, def)
+		s.startDurable(id, def, agent)
 		return
 	}
 	s.mu.Lock()
