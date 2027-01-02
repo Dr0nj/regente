@@ -66,41 +66,93 @@ func (s *Scheduler) durableAgent(def domain.JobDefinition) (string, error) {
 		}
 		return s.internalAgentID, nil
 	}
-	rows, err := s.db.Query("SELECT p.agent_id,p.capabilities,p.internal FROM machine_principals p JOIN execution_agent_capacity c ON c.agent_id=p.agent_id WHERE c.available=1 AND c.last_seen>? AND (SELECT COUNT(*) FROM execution_attempts a WHERE a.agent_id=p.agent_id AND a.state NOT IN ('succeeded','failed','cancelled'))<c.slots AND (SELECT COUNT(*) FROM execution_attempts a WHERE a.agent_id=p.agent_id AND a.state NOT IN ('succeeded','failed','cancelled'))<c.pending_limit AND (p.internal=1 OR EXISTS(SELECT 1 FROM agent_tokens t WHERE t.agent_id=p.agent_id AND t.revoked_at=0 AND (t.rotated_at=0 OR t.expires_at>?))) ORDER BY (SELECT COUNT(*) FROM execution_attempts a WHERE a.agent_id=p.agent_id AND a.state NOT IN ('succeeded','failed','cancelled')),p.agent_id", time.Now().Add(-15*time.Second).UnixMilli(), time.Now().UnixMilli())
+	// Compute occupancy once over the active partial index. A pinned job
+	// never borrows another agent, even if its target is saturated.
+	s.mu.Lock()
+	cursor := s.lastRoutedAgent
+	s.mu.Unlock()
+	query := agentLoadSQL
+	args := []any{time.Now().Add(-15 * time.Second).UnixMilli(), time.Now().UnixMilli()}
+	if def.AgentID != "" {
+		query += " AND p.agent_id=?"
+		args = append(args, def.AgentID)
+	}
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return "", err
 	}
 	defer rows.Close()
+	var best agentLoad
+	kind := strings.ToUpper(def.JobType)
 	for rows.Next() {
-		var id, caps string
+		var a agentLoad
+		var caps string
 		var internal bool
-		if err = rows.Scan(&id, &caps, &internal); err != nil {
+		var pending int64
+		if err = rows.Scan(&a.id, &caps, &internal, &a.limit, &pending, &a.used); err != nil {
 			return "", err
 		}
-		if internal && id != s.internalAgentID {
-			continue
-		}
-		if def.AgentID != "" && def.AgentID != id {
+		a.limit = min(a.limit, pending)
+		if a.used >= a.limit || (internal && a.id != s.internalAgentID) {
 			continue
 		}
 		values := strings.Split(caps, ",")
-		if slices.Contains(values, execution.Capability) && slices.Contains(values, strings.ToUpper(def.JobType)) {
-			return id, nil
+		if slices.Contains(values, execution.Capability) && slices.Contains(values, kind) && a.preferred(best, cursor) {
+			best = a
 		}
 	}
 	if err = rows.Err(); err != nil {
 		return "", err
 	}
-	return "", execution.ErrNotFound
+	if best.id == "" {
+		return "", execution.ErrNotFound
+	}
+	return best.id, nil
 }
-func (s *Scheduler) startDurable(id string, def domain.JobDefinition) {
+
+var agentLoadSQL = `SELECT p.agent_id,p.capabilities,p.internal,c.slots,c.pending_limit,COALESCE(active.used,0)
+ FROM machine_principals p
+ JOIN execution_agent_capacity c ON c.agent_id=p.agent_id
+ LEFT JOIN (SELECT a.agent_id,COUNT(*) AS used FROM execution_attempts a
+ WHERE ` + db.ActiveAttemptPredicate("a") + ` GROUP BY a.agent_id) active ON active.agent_id=p.agent_id
+ WHERE c.available=1 AND c.last_seen>? AND
+ ` + eligiblePrincipal
+
+type agentLoad struct {
+	id          string
+	used, limit int64
+}
+
+// Minimize projected occupancy. Prefer spare capacity at a tie, then
+// rotate equal peers after the last committed assignment. No DB writes
+// on Explain, no shared reservation state outside Engine.Start.
+func (a agentLoad) preferred(b agentLoad, cursor string) bool {
+	if b.id == "" {
+		return true
+	}
+	if l, r := (a.used+1)*b.limit, (b.used+1)*a.limit; l != r {
+		return l < r
+	}
+	if a.limit-a.used != b.limit-b.used {
+		return a.limit-a.used > b.limit-b.used
+	}
+	if (a.id > cursor) != (b.id > cursor) {
+		return a.id > cursor
+	}
+	return a.id < b.id
+}
+
+func (s *Scheduler) startDurable(id string, def domain.JobDefinition, agent string) {
 	if s.durable == nil || !s.isLeader() {
 		return
 	}
-	agent, err := s.durableAgent(def)
-	if err != nil {
-		s.maybeEmitNoAgent(id, def)
-		return
+	if agent == "" {
+		var err error
+		agent, err = s.durableAgent(def)
+		if err != nil {
+			s.maybeEmitNoAgent(id, def)
+			return
+		}
 	}
 	o, err := s.durable.CreateRuntimeOrder(id)
 	if err != nil {
@@ -115,6 +167,11 @@ func (s *Scheduler) startDurable(id string, def domain.JobDefinition) {
 		}
 	}
 	_, err = s.durable.Start(o.ID, agent, "runtime:"+strconv.Itoa(o.Attempt+1), intent)
+	if err == nil && def.AgentID == "" && !strings.EqualFold(def.JobType, "SSH") {
+		s.mu.Lock()
+		s.lastRoutedAgent = agent
+		s.mu.Unlock()
+	}
 	if err != nil && !errors.Is(err, execution.ErrConflict) {
 		log.Printf("[execution] intent %s: %v", id, err)
 	}

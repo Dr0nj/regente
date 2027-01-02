@@ -127,7 +127,7 @@ func TestIncrementalScopeTimersAndParity(t *testing.T) {
 		t.Fatalf("divergência: %s != %s", a, b)
 	}
 	c := s.incremental
-	c.observe(s, prepared, nil, CondIndex{}, now)
+	c.observe(s, prepared, def, true, fast, now)
 	if len(c.timers) != 1 || !c.timers[0].due.Equal(r.ScheduledAt) {
 		t.Fatal("horário não indexado")
 	}

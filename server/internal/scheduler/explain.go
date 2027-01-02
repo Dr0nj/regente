@@ -68,6 +68,12 @@ type Explanation struct {
 // TODOS (Explain). A checagem de recurso é read-only (Shortfalls); a reserva
 // atômica (TryAcquire) fica no tick, depois deste gate passar.
 func (s *Scheduler) gateInstance(r instRow, def domain.JobDefinition, condIdx CondIndex, now time.Time, shortCircuit bool) []Blocker {
+	return s.evaluateGates(r, def, condIdx, now, shortCircuit, nil)
+}
+
+// selected is a per-candidate hint. Admission must still succeed in the
+// transaction that records the attempt, reserves quota and writes the outbox.
+func (s *Scheduler) evaluateGates(r instRow, def domain.JobDefinition, condIdx CondIndex, now time.Time, shortCircuit bool, selected *string) []Blocker {
 	if reason := integrityBlock(r); reason != "" {
 		return []Blocker{{Kind: GateConfiguration, Detail: reason}}
 	}
@@ -188,7 +194,7 @@ func (s *Scheduler) gateInstance(r instRow, def domain.JobDefinition, condIdx Co
 	//    sem churn de estado (nada de RUNNING↔WAITING piscando a cada tick, nem
 	//    spam de log/evento). Quando um agente conecta, o ws handler cutuca um
 	//    Tick e o job dispara NA HORA. SSH é agentless; DemoMode dispensa (mock).
-	if !s.agentAvailable(def) {
+	if !s.agentAvailable(def, selected) {
 		detail := "no agent online with the " + def.JobType + " capability"
 		if def.AgentID != "" {
 			detail = "agent '" + def.AgentID + "' is offline or does not provide " + def.JobType
