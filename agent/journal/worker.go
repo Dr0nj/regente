@@ -393,7 +393,7 @@ func (w *Worker) Tick(ctx context.Context) error {
 	if fatal != nil {
 		return fmt.Errorf("journal persistence failed; new effects stopped: %w", fatal)
 	}
-	entries, err := w.Journal.Pending()
+	entries, err := w.Journal.pendingIDs()
 	if err != nil {
 		return err
 	}
@@ -429,7 +429,7 @@ func (w *Worker) Tick(ctx context.Context) error {
 		}
 		if i < len(entries) {
 			// Um cancel/redelivery intercalado pode ter alterado esta entrada.
-			e, err := w.Journal.Entry(entries[i].Envelope.ExecutionID)
+			e, err := w.Journal.Entry(entries[i])
 			if err != nil {
 				return err
 			}

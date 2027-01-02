@@ -21,10 +21,14 @@ const (
 	AuditPersist
 	SchedulerCandidates
 	SchedulerEvaluation
+	SQLiteWait
+	SQLiteHold
+	ExecutionAck
+	ExecutionResult
 	perfStageCount
 )
 
-var stageNames = [perfStageCount]string{"definitions_digest", "definitions_read", "definitions_normalize", "definitions_build", "workspace_view", "audit_export", "audit_persist", "scheduler_candidates", "scheduler_evaluation"}
+var stageNames = [perfStageCount]string{"definitions_digest", "definitions_read", "definitions_normalize", "definitions_build", "workspace_view", "audit_export", "audit_persist", "scheduler_candidates", "scheduler_evaluation", "sqlite_writer_wait", "sqlite_writer_hold", "execution_ack", "execution_result"}
 var bounds = [...]float64{.001, .005, .01, .025, .05, .1, .25, .5, 1, 2, 5, 10, 30, 60}
 
 type histogram struct {
@@ -64,10 +68,14 @@ const (
 	AuditRejected
 	SchedulerEvaluated
 	SchedulerPage
+	SQLiteTimeout
+	UncertainReplay
+	LateResult
+	ResultDuplicate
 	perfEventCount
 )
 
-var eventNames = [perfEventCount]string{"definitions_cache_hits", "definitions_builds", "definitions_build_failures", "audit_exported_records", "execution_receipt_replays", "audit_admission_rejections", "scheduler_candidate_evaluations", "scheduler_reconciliation_pages"}
+var eventNames = [perfEventCount]string{"definitions_cache_hits", "definitions_builds", "definitions_build_failures", "audit_exported_records", "execution_receipt_replays", "audit_admission_rejections", "scheduler_candidate_evaluations", "scheduler_reconciliation_pages", "sqlite_writer_timeouts", "execution_uncertain_replays", "execution_late_results", "execution_result_duplicates"}
 var events [perfEventCount]atomic.Uint64
 
 func Count(event PerfEvent, n uint64) {

@@ -168,15 +168,23 @@ func runAgentV2(base, token, id, caps, environment, path string, concurrency, pe
 	}
 	defer w.Stop()
 	nextCompact := time.Time{}
+	var cutoff time.Time
 	for {
 		if time.Now().After(nextCompact) {
 			if err = cleanupKube(ctx, store); err != nil {
 				return err
 			}
-			if err = j.Compact(time.Now().Add(-7 * 24 * time.Hour)); err != nil {
-				return fmt.Errorf("journal retention failed: %w", err)
-			}
+			cutoff = time.Now().Add(-7 * 24 * time.Hour)
 			nextCompact = time.Now().Add(time.Hour)
+		}
+		if !cutoff.IsZero() {
+			more, compactErr := j.CompactBatch(cutoff)
+			if compactErr != nil {
+				return fmt.Errorf("journal retention failed: %w", compactErr)
+			}
+			if !more {
+				cutoff = time.Time{}
+			}
 		}
 		if ctx.Err() != nil {
 			return nil

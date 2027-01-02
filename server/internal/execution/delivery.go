@@ -1,8 +1,11 @@
 package execution
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"github.com/Dr0nj/regente-server/internal/db"
+	"github.com/Dr0nj/regente-server/internal/telemetry"
 	"strings"
 )
 
@@ -138,11 +141,29 @@ func (e *Engine) Acknowledge(id Identity, kind string) (Receipt, error) {
 	return e.AcknowledgeReason(id, kind, "")
 }
 func (e *Engine) AcknowledgeReason(id Identity, kind, reason string) (Receipt, error) {
+	defer telemetry.Measure(telemetry.ExecutionAck)()
 	if len(reason) > 2000 {
 		return Receipt{}, ErrInvalid
 	}
 	if kind != "accepted" && kind != "started" && kind != "heartbeat" && kind != "cancelled" && kind != "uncertain" && kind != "status" {
 		return Receipt{}, ErrInvalid
+	}
+	// Só o recibo já persistido, ainda incerto e atual, dispensa a transação.
+	// A leitura única preserva o corte entre ordem, tentativa e evento.
+	if kind == "uncertain" && id.Protocol == ProtocolVersion {
+		var a record
+		var o Order
+		err := e.DB.QueryRow(`SELECT a.execution_id,a.agent_id,a.fence,a.state,o.current_execution,o.fence
+   FROM execution_attempts a JOIN lab_orders o ON o.id=a.order_id
+   WHERE a.execution_id=? AND a.state='uncertain'
+   AND EXISTS(SELECT 1 FROM execution_events ev WHERE ev.execution_id=a.execution_id AND ev.kind='uncertain')`, id.ExecutionID).Scan(&a.ExecutionID, &a.AgentID, &a.Fence, &a.State, &o.CurrentExecution, &o.Fence)
+		if err == nil && identityOK(a, id) && current(o, a) {
+			telemetry.Count(telemetry.UncertainReplay, 1)
+			return phaseReceipt(o, a, true), nil
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return Receipt{}, err
+		}
 	}
 	tx, err := e.begin()
 	if err != nil {

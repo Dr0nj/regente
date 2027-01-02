@@ -65,6 +65,13 @@ func (d *DB) ExecContext(ctx context.Context, query string, args ...any) (sql.Re
 		}
 		return result, nil
 	}
+	if d.audit != nil && d.audit.writer != nil && mutationRE.MatchString(query) {
+		release, err := d.reserveWriter(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	}
 	return d.DB.ExecContext(ctx, rebind(query, d.dialect), args...)
 }
 func (d *DB) Query(query string, args ...any) (*sql.Rows, error) {
@@ -114,6 +121,19 @@ func (d *DB) QueryRowContext(ctx context.Context, query string, args ...any) *Ro
 }
 func (d *DB) Begin() (*Tx, error) { return d.BeginTx(context.Background(), nil) }
 func (d *DB) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) {
+	var release func()
+	if d.audit != nil && d.audit.writer != nil {
+		unlock, err := d.reserveWriter(ctx)
+		if err != nil {
+			return nil, err
+		}
+		release = unlock
+		defer func() {
+			if release != nil {
+				release()
+			}
+		}()
+	}
 	tx, err := d.DB.BeginTx(ctx, opts)
 	if err != nil {
 		return nil, err
@@ -139,6 +159,13 @@ func (d *DB) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) {
 			return nil, fmt.Errorf("%w: journal lock", ErrAuditUnavailable)
 		}
 	}
+	if release != nil {
+		// database/sql desfaz automaticamente a transação se o contexto terminar.
+		unlock := release
+		stop := context.AfterFunc(ctx, unlock)
+		t.release = func() { stop(); unlock() }
+		release = nil
+	}
 	return t, nil
 }
 func (d *DB) InsertID(query string, args ...any) (int64, error) {
@@ -148,6 +175,7 @@ func (d *DB) InsertID(query string, args ...any) (int64, error) {
 }
 
 type Tx struct {
+	release func()
 	*sql.Tx
 	dialect     Dialect
 	audit       *auditConfig
