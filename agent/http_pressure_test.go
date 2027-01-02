@@ -16,7 +16,7 @@ func TestPressureSinglePOSTAndIsolation(t *testing.T) {
 	busy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		w.Header().Set("Retry-After", "10")
-		w.WriteHeader(429)
+		w.WriteHeader(http.StatusTooManyRequests)
 	}))
 	defer busy.Close()
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
@@ -25,7 +25,7 @@ func TestPressureSinglePOSTAndIsolation(t *testing.T) {
 		c, _ := runRESTContext(ctx, map[string]any{"url": u, "method": "POST", "body": "data"}, 2, true)
 		return c
 	}
-	if c := send(t.Context(), busy.URL+"/one"); c != 429 {
+	if c := send(t.Context(), busy.URL+"/one"); c != http.StatusTooManyRequests {
 		t.Fatal(c)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 80*time.Millisecond)
@@ -36,7 +36,9 @@ func TestPressureSinglePOSTAndIsolation(t *testing.T) {
 	if c := send(t.Context(), other.URL); c != 0 {
 		t.Fatal(c)
 	}
-	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, busy.URL, 307) }))
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, busy.URL, http.StatusTemporaryRedirect)
+	}))
 	defer redirect.Close()
 	ctx2, cancel2 := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel2()
